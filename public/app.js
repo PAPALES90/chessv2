@@ -12,6 +12,15 @@ const PIECE_VALUES = {
   k: 0
 };
 
+const NOTATION_PREFIX = {
+  k: 'K',
+  q: 'Q',
+  r: 'R',
+  b: 'B',
+  n: 'N',
+  p: ''
+};
+
 const START_FEN_ROWS = [
   ['br','bn','bb','bq','bk','bb','bn','br'],
   ['bp','bp','bp','bp','bp','bp','bp','bp'],
@@ -23,20 +32,53 @@ const START_FEN_ROWS = [
   ['wr','wn','wb','wq','wk','wb','wn','wr']
 ];
 
+const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+
 let board = cloneGrid(START_FEN_ROWS);
 let mode = 'move'; // 'move' | 'place' | 'erase'
 let selectedPieceCode = null;
 let selectedSquare = null; // { r, c }
+let dragSource = null; // { r, c }
+let didDragMove = false;
 let arrows = []; // { from: {r,c}, to: {r,c} }
 let rightDragStart = null;
+let moveHistory = [];
 
 const boardEl = document.getElementById('board');
 const arrowLayerEl = document.getElementById('arrow-layer');
 const evalFillEl = document.getElementById('eval-fill');
 const evalScoreEl = document.getElementById('eval-score');
+const moveHistoryEl = document.getElementById('move-history');
 
 function cloneGrid(grid) {
   return grid.map(row => [...row]);
+}
+
+function squareName(r, c) {
+  return `${FILES[c]}${8 - r}`;
+}
+
+function formatMove(pieceCode, from, to, capturedCode) {
+  const color = pieceCode[0] === 'w' ? 'B' : 'S';
+  const type = pieceCode[1];
+  const prefix = NOTATION_PREFIX[type];
+  const target = squareName(to.r, to.c);
+
+  if (capturedCode) {
+    const captureBase = type === 'p' ? `${FILES[from.c]}x` : `${prefix}x`;
+    return `${color}: ${captureBase}${target} (${squareName(from.r, from.c)}→${target})`;
+  }
+  return `${color}: ${prefix}${target} (${squareName(from.r, from.c)}→${target})`;
+}
+
+function renderHistory() {
+  moveHistoryEl.innerHTML = '';
+  moveHistory.forEach((entry) => {
+    const li = document.createElement('li');
+    li.textContent = entry;
+    moveHistoryEl.appendChild(li);
+  });
+  moveHistoryEl.scrollTop = moveHistoryEl.scrollHeight;
 }
 
 function initPalettes() {
@@ -56,9 +98,16 @@ function createPaletteItem(code) {
   el.textContent = PIECE_UNICODE[code];
   el.title = code;
   el.addEventListener('click', () => {
+    const alreadyActive = el.classList.contains('active');
     document.querySelectorAll('.palette-item').forEach(i => i.classList.remove('active'));
+    if (alreadyActive) {
+      selectedPieceCode = null;
+      setMode('move');
+      return;
+    }
     el.classList.add('active');
     selectedPieceCode = code;
+    selectedSquare = null;
     setMode('place');
   });
   return el;
@@ -74,6 +123,21 @@ function setMode(newMode) {
   }
 }
 
+function executeMove(from, to) {
+  if (from.r === to.r && from.c === to.c) return;
+  const movingPiece = board[from.r][from.c];
+  if (!movingPiece) return;
+
+  const targetPiece = board[to.r][to.c];
+  board[to.r][to.c] = movingPiece;
+  board[from.r][from.c] = null;
+  selectedSquare = null;
+
+  moveHistory.push(formatMove(movingPiece, from, to, targetPiece));
+  renderHistory();
+  renderBoard();
+}
+
 function renderBoard() {
   boardEl.innerHTML = '';
 
@@ -82,6 +146,8 @@ function renderBoard() {
       const sq = document.createElement('div');
       const isLight = (r + c) % 2 === 0;
       sq.className = `square ${isLight ? 'light' : 'dark'}`;
+      sq.dataset.r = r;
+      sq.dataset.c = c;
 
       if (selectedSquare && selectedSquare.r === r && selectedSquare.c === c) {
         sq.classList.add('selected');
@@ -100,11 +166,39 @@ function renderBoard() {
           rightDragStart = { r, c };
           return;
         }
-        if (e.button === 0 && arrows.length > 0) {
+        if (e.button !== 0) return;
+
+        if (arrows.length > 0) {
           arrows = [];
           renderArrows();
         }
-        handleLeftClick(r, c);
+
+        if (mode === 'erase') {
+          if (board[r][c]) {
+            board[r][c] = null;
+            renderBoard();
+          }
+          return;
+        }
+
+        if (mode === 'place' && selectedPieceCode) {
+          board[r][c] = selectedPieceCode;
+          renderBoard();
+          return;
+        }
+
+        // 'move' modu: sürükleme başlatma veya tıklama ile oynatma
+        didDragMove = false;
+        if (selectedSquare) {
+          if (selectedSquare.r === r && selectedSquare.c === c) {
+            selectedSquare = null;
+            renderBoard();
+          } else {
+            executeMove(selectedSquare, { r, c });
+          }
+        } else if (board[r][c]) {
+          dragSource = { r, c };
+        }
       });
 
       sq.addEventListener('mouseup', (e) => {
@@ -114,6 +208,18 @@ function renderBoard() {
             renderArrows();
           }
           rightDragStart = null;
+          return;
+        }
+
+        if (e.button === 0 && dragSource) {
+          if (dragSource.r !== r || dragSource.c !== c) {
+            didDragMove = true;
+            executeMove(dragSource, { r, c });
+          } else if (!didDragMove) {
+            selectedSquare = { r, c };
+            renderBoard();
+          }
+          dragSource = null;
         }
       });
 
@@ -125,37 +231,10 @@ function renderBoard() {
   renderArrows();
 }
 
-function handleLeftClick(r, c) {
-  if (mode === 'erase') {
-    board[r][c] = null;
-    renderBoard();
-    return;
-  }
-
-  if (mode === 'place' && selectedPieceCode) {
-    board[r][c] = selectedPieceCode;
-    renderBoard();
-    return;
-  }
-
-  // Kuralsız hareket: herhangi bir taşı herhangi bir kareye (kendi taşı dahil) oynatabilir
-  if (!selectedSquare) {
-    if (board[r][c]) {
-      selectedSquare = { r, c };
-      renderBoard();
-    }
-  } else {
-    if (selectedSquare.r === r && selectedSquare.c === c) {
-      selectedSquare = null;
-      renderBoard();
-      return;
-    }
-    board[r][c] = board[selectedSquare.r][selectedSquare.c];
-    board[selectedSquare.r][selectedSquare.c] = null;
-    selectedSquare = null;
-    renderBoard();
-  }
-}
+window.addEventListener('mouseup', () => {
+  dragSource = null;
+  rightDragStart = null;
+});
 
 function renderArrows() {
   arrowLayerEl.innerHTML = `
@@ -197,7 +276,6 @@ function updateEvalBar() {
       const type = code[1];
       let val = PIECE_VALUES[type] || 0;
 
-      // Merkez ve ileri kare ufak bonusları
       const centerDist = Math.abs(3.5 - r) + Math.abs(3.5 - c);
       val += Math.max(0, (4 - centerDist) * 0.08);
 
@@ -205,7 +283,6 @@ function updateEvalBar() {
     }
   }
 
-  // -15 ile +15 aralığını %0-%100 doluluk oranına çevir
   const clamped = Math.max(-15, Math.min(15, score));
   const percent = ((clamped + 15) / 30) * 100;
 
@@ -221,16 +298,24 @@ document.getElementById('clear-arrows').addEventListener('click', () => {
   arrows = [];
   renderArrows();
 });
+document.getElementById('clear-history').addEventListener('click', () => {
+  moveHistory = [];
+  renderHistory();
+});
 document.getElementById('reset-board').addEventListener('click', () => {
   board = cloneGrid(START_FEN_ROWS);
   selectedSquare = null;
   arrows = [];
+  moveHistory = [];
+  renderHistory();
   renderBoard();
 });
 document.getElementById('empty-board').addEventListener('click', () => {
   board = Array.from({ length: 8 }, () => Array(8).fill(null));
   selectedSquare = null;
   arrows = [];
+  moveHistory = [];
+  renderHistory();
   renderBoard();
 });
 
