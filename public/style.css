@@ -145,6 +145,35 @@ body {
   z-index: 5;
 }
 
+.checkmate-badge {
+  position: absolute;
+  display: none;
+  z-index: 12;
+  pointer-events: none;
+  background: #f4f4f5;
+  color: #18181b;
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 0.2px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 2px solid #18181b;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
+  transform: translate(-50%, -125%);
+  white-space: nowrap;
+}
+
+.checkmate-badge::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translateX(-50%);
+  border-width: 6px 6px 0 6px;
+  border-style: solid;
+  border-color: #18181b transparent transparent transparent;
+}
+
 .sidebar {
   width: 280px;
   background: #222226;
