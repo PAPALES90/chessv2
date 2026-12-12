@@ -20,32 +20,42 @@
       </div>
     </div>
 
-    <aside class="sidebar">
-      <h2>Taş Ekle / Düzenle</h2>
+    <aside class="right-panel">
+      <section class="sidebar">
+        <h2>Taş Ekle / Düzenle</h2>
 
-      <div class="palette-group">
-        <h3>Beyaz Taşlar</h3>
-        <div id="white-palette" class="palette"></div>
-      </div>
+        <div class="palette-group">
+          <h3>Beyaz Taşlar</h3>
+          <div id="white-palette" class="palette"></div>
+        </div>
 
-      <div class="palette-group">
-        <h3>Siyah Taşlar</h3>
-        <div id="black-palette" class="palette"></div>
-      </div>
+        <div class="palette-group">
+          <h3>Siyah Taşlar</h3>
+          <div id="black-palette" class="palette"></div>
+        </div>
 
-      <div class="tools">
-        <button id="tool-move" class="btn active">Taşı / Ye</button>
-        <button id="tool-erase" class="btn">Taş Sil</button>
-        <button id="clear-arrows" class="btn">Okları Temizle</button>
-        <button id="reset-board" class="btn danger">Başlangıç Dizilimi</button>
-        <button id="empty-board" class="btn danger">Tahtayı Boşalt</button>
-      </div>
+        <div class="tools">
+          <button id="tool-move" class="btn active" type="button">Taşı / Ye</button>
+          <button id="tool-erase" class="btn" type="button">Taş Sil</button>
+          <button id="clear-arrows" class="btn" type="button">Okları Temizle</button>
+          <button id="reset-board" class="btn danger" type="button">Başlangıç Dizilimi</button>
+          <button id="empty-board" class="btn danger" type="button">Tahtayı Boşalt</button>
+        </div>
 
-      <p class="hint">
-        • Her taşı istediğin kareye sürekleyip bırakabilir veya tıklayıp oynayabilirsin (kendi taşını yemek dahil).<br />
-        • Sağ panelden bir taş seçip tahtadaki boş/dolu kareye tıklayarak ekleyebilirsin.<br />
-        • <b>Sağ tık basılı tutup sürükleyerek</b> ok çizebilir, sol tıkla okları temizleyebilirsin.
-      </p>
+        <p class="hint">
+          • Her taşı istediğin kareye sürekleyip bırakabilir veya tıklayıp oynayabilirsin (kendi taşını yemek dahil).<br />
+          • Sağ panelden bir taş seçip tahtadaki kareye tıklayarak ekleyebilirsin.<br />
+          • <b>Sağ tık basılı tutup sürükleyerek</b> ok çizebilir, sol tıkla okları temizleyebilirsin.
+        </p>
+      </section>
+
+      <section class="history-box">
+        <div class="history-header">
+          <h2>Hamle Geçmişi</h2>
+          <button id="clear-history" class="mini-btn" type="button">Temizle</button>
+        </div>
+        <ol id="move-history" class="move-history"></ol>
+      </section>
     </aside>
   </div>
 
