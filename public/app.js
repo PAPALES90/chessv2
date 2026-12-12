@@ -34,6 +34,7 @@ const START_FEN_ROWS = [
 ];
 
 let board = cloneGrid(START_FEN_ROWS);
+let turn = 'w'; // 'w' | 'b'
 let mode = 'move'; // 'move' | 'place'
 let selectedPieceCode = null;
 let selectedSquare = null; // { r, c }
@@ -47,9 +48,213 @@ const arrowLayerEl = document.getElementById('arrow-layer');
 const evalFillEl = document.getElementById('eval-fill');
 const evalScoreEl = document.getElementById('eval-score');
 const floatingPieceEl = document.getElementById('floating-piece');
+const checkmateBadgeEl = document.getElementById('checkmate-badge');
 
 function cloneGrid(grid) {
   return grid.map(row => [...row]);
+}
+
+function isKing(code) {
+  return Boolean(code && code[1] === 'k');
+}
+
+function findKing(grid, color) {
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      if (grid[r][c] === `${color}k`) {
+        return { r, c };
+      }
+    }
+  }
+  return null;
+}
+
+function isSquareAttacked(grid, targetR, targetC, byColor) {
+  // Piyon saldırıları
+  const pawnDir = byColor === 'w' ? -1 : 1;
+  const pawnFromR = targetR - pawnDir;
+  if (pawnFromR >= 0 && pawnFromR < 8) {
+    if (targetC - 1 >= 0 && grid[pawnFromR][targetC - 1] === `${byColor}p`) return true;
+    if (targetC + 1 < 8 && grid[pawnFromR][targetC + 1] === `${byColor}p`) return true;
+  }
+
+  // At saldırıları
+  const knightOffsets = [
+    [-2, -1], [-2, 1], [-1, -2], [-1, 2],
+    [1, -2], [1, 2], [2, -1], [2, 1]
+  ];
+  for (const [dr, dc] of knightOffsets) {
+    const nr = targetR + dr;
+    const nc = targetC + dc;
+    if (nr >= 0 && nr < 8 && nc >= 0 && nc < 8) {
+      if (grid[nr][nc] === `${byColor}n`) return true;
+    }
+  }
+
+  // Şah saldırıları (bitişik 1 kare)
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      if (dr === 0 && dc === 0) continue;
+      const nr = targetR + dr;
+      const nc = targetC + dc;
+      if (nr >= 0 && nr < 8 && nc >= 0 && nc < 8) {
+        if (grid[nr][nc] === `${byColor}k`) return true;
+      }
+    }
+  }
+
+  // Çapraz saldırılar (Fil ve Vezir)
+  const diagDirs = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+  for (const [dr, dc] of diagDirs) {
+    let nr = targetR + dr;
+    let nc = targetC + dc;
+    while (nr >= 0 && nr < 8 && nc >= 0 && nc < 8) {
+      const p = grid[nr][nc];
+      if (p) {
+        if (p[0] === byColor && (p[1] === 'b' || p[1] === 'q')) return true;
+        break;
+      }
+      nr += dr;
+      nc += dc;
+    }
+  }
+
+  // Düz hat saldırıları (Kale ve Vezir)
+  const orthoDirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  for (const [dr, dc] of orthoDirs) {
+    let nr = targetR + dr;
+    let nc = targetC + dc;
+    while (nr >= 0 && nr < 8 && nc >= 0 && nc < 8) {
+      const p = grid[nr][nc];
+      if (p) {
+        if (p[0] === byColor && (p[1] === 'r' || p[1] === 'q')) return true;
+        break;
+      }
+      nr += dr;
+      nc += dc;
+    }
+  }
+
+  return false;
+}
+
+function getPseudoLegalMovesForSquare(grid, r, c) {
+  const piece = grid[r][c];
+  if (!piece) return [];
+  const color = piece[0];
+  const type = piece[1];
+  const moves = [];
+
+  const canLand = (tr, tc) => {
+    if (tr < 0 || tr >= 8 || tc < 0 || tc >= 8) return false;
+    const dest = grid[tr][tc];
+    if (isKing(dest)) return false; // Şah yenemez
+    return !dest || dest[0] !== color;
+  };
+
+  if (type === 'p') {
+    const dir = color === 'w' ? -1 : 1;
+    const startRow = color === 'w' ? 6 : 1;
+    if (r + dir >= 0 && r + dir < 8 && !grid[r + dir][c]) {
+      moves.push({ r: r + dir, c });
+      if (r === startRow && !grid[r + dir * 2][c]) {
+        moves.push({ r: r + dir * 2, c });
+      }
+    }
+    for (const dc of [-1, 1]) {
+      const tr = r + dir;
+      const tc = c + dc;
+      if (tr >= 0 && tr < 8 && tc >= 0 && tc < 8) {
+        const dest = grid[tr][tc];
+        if (dest && dest[0] !== color && !isKing(dest)) {
+          moves.push({ r: tr, c: tc });
+        }
+      }
+    }
+  } else if (type === 'n') {
+    const offsets = [
+      [-2, -1], [-2, 1], [-1, -2], [-1, 2],
+      [1, -2], [1, 2], [2, -1], [2, 1]
+    ];
+    for (const [dr, dc] of offsets) {
+      if (canLand(r + dr, c + dc)) moves.push({ r: r + dr, c: c + dc });
+    }
+  } else if (type === 'k') {
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        if (dr === 0 && dc === 0) continue;
+        if (canLand(r + dr, c + dc)) moves.push({ r: r + dr, c: c + dc });
+      }
+    }
+  } else {
+    const dirs = [];
+    if (type === 'b' || type === 'q') dirs.push([-1, -1], [-1, 1], [1, -1], [1, 1]);
+    if (type === 'r' || type === 'q') dirs.push([-1, 0], [1, 0], [0, -1], [0, 1]);
+
+    for (const [dr, dc] of dirs) {
+      let nr = r + dr;
+      let nc = c + dc;
+      while (nr >= 0 && nr < 8 && nc >= 0 && nc < 8) {
+        const dest = grid[nr][nc];
+        if (!dest) {
+          moves.push({ r: nr, c: nc });
+        } else {
+          if (dest[0] !== color && !isKing(dest)) {
+            moves.push({ r: nr, c: nc });
+          }
+          break;
+        }
+        nr += dr;
+        nc += dc;
+      }
+    }
+  }
+
+  return moves;
+}
+
+function hasAnyLegalEscape(grid, color) {
+  const enemy = color === 'w' ? 'b' : 'w';
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const piece = grid[r][c];
+      if (!piece || piece[0] !== color) continue;
+
+      const candidates = getPseudoLegalMovesForSquare(grid, r, c);
+      for (const m of candidates) {
+        const copy = cloneGrid(grid);
+        copy[m.r][m.c] = piece;
+        copy[r][c] = null;
+        const kingPos = findKing(copy, color);
+        if (kingPos && !isSquareAttacked(copy, kingPos.r, kingPos.c, enemy)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function updateCheckmateBadge() {
+  const kingPos = findKing(board, turn);
+  if (!kingPos) {
+    checkmateBadgeEl.style.display = 'none';
+    return;
+  }
+
+  const enemy = turn === 'w' ? 'b' : 'w';
+  const inCheck = isSquareAttacked(board, kingPos.r, kingPos.c, enemy);
+  const canEscape = hasAnyLegalEscape(board, turn);
+
+  if (inCheck && !canEscape) {
+    const leftPercent = ((kingPos.c + 0.5) / 8) * 100;
+    const topPercent = ((kingPos.r + 0.12) / 8) * 100;
+    checkmateBadgeEl.style.left = `${leftPercent}%`;
+    checkmateBadgeEl.style.top = `${topPercent}%`;
+    checkmateBadgeEl.style.display = 'block';
+  } else {
+    checkmateBadgeEl.style.display = 'none';
+  }
 }
 
 function createPieceImg(code, className) {
@@ -122,9 +327,24 @@ function executeMove(from, to) {
   const movingPiece = board[from.r][from.c];
   if (!movingPiece) return;
 
+  // Kral yenemez
+  if (isKing(board[to.r][to.c])) {
+    selectedSquare = null;
+    renderBoard();
+    return;
+  }
+
   board[to.r][to.c] = movingPiece;
   board[from.r][from.c] = null;
+  turn = movingPiece[0] === 'w' ? 'b' : 'w';
   selectedSquare = null;
+  renderBoard();
+}
+
+function placePieceAt(r, c, code) {
+  // Kralın üzerine taş spawnlanamaz
+  if (isKing(board[r][c])) return;
+  board[r][c] = code;
   renderBoard();
 }
 
@@ -179,8 +399,7 @@ function renderBoard() {
         }
 
         if (mode === 'place' && selectedPieceCode) {
-          board[r][c] = selectedPieceCode;
-          renderBoard();
+          placePieceAt(r, c, selectedPieceCode);
           return;
         }
 
@@ -201,6 +420,7 @@ function renderBoard() {
 
   updateEvalBar();
   renderArrows();
+  updateCheckmateBadge();
 }
 
 window.addEventListener('mousemove', (e) => {
@@ -362,12 +582,14 @@ document.getElementById('clear-arrows').addEventListener('click', () => {
 });
 document.getElementById('reset-board').addEventListener('click', () => {
   board = cloneGrid(START_FEN_ROWS);
+  turn = 'w';
   selectedSquare = null;
   arrows = [];
   renderBoard();
 });
 document.getElementById('empty-board').addEventListener('click', () => {
   board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  turn = 'w';
   selectedSquare = null;
   arrows = [];
   renderBoard();
