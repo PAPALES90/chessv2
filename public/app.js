@@ -12,15 +12,6 @@ const PIECE_VALUES = {
   k: 0
 };
 
-const NOTATION_PREFIX = {
-  k: 'K',
-  q: 'Q',
-  r: 'R',
-  b: 'B',
-  n: 'N',
-  p: ''
-};
-
 const START_FEN_ROWS = [
   ['br','bn','bb','bq','bk','bb','bn','br'],
   ['bp','bp','bp','bp','bp','bp','bp','bp'],
@@ -32,53 +23,23 @@ const START_FEN_ROWS = [
   ['wr','wn','wb','wq','wk','wb','wn','wr']
 ];
 
-const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
-
 let board = cloneGrid(START_FEN_ROWS);
-let mode = 'move'; // 'move' | 'place' | 'erase'
+let mode = 'move'; // 'move' | 'place'
 let selectedPieceCode = null;
 let selectedSquare = null; // { r, c }
 let dragSource = null; // { r, c }
-let didDragMove = false;
+let isDraggingPiece = false;
 let arrows = []; // { from: {r,c}, to: {r,c} }
 let rightDragStart = null;
-let moveHistory = [];
 
 const boardEl = document.getElementById('board');
 const arrowLayerEl = document.getElementById('arrow-layer');
 const evalFillEl = document.getElementById('eval-fill');
 const evalScoreEl = document.getElementById('eval-score');
-const moveHistoryEl = document.getElementById('move-history');
+const floatingPieceEl = document.getElementById('floating-piece');
 
 function cloneGrid(grid) {
   return grid.map(row => [...row]);
-}
-
-function squareName(r, c) {
-  return `${FILES[c]}${8 - r}`;
-}
-
-function formatMove(pieceCode, from, to, capturedCode) {
-  const color = pieceCode[0] === 'w' ? 'B' : 'S';
-  const type = pieceCode[1];
-  const prefix = NOTATION_PREFIX[type];
-  const target = squareName(to.r, to.c);
-
-  if (capturedCode) {
-    const captureBase = type === 'p' ? `${FILES[from.c]}x` : `${prefix}x`;
-    return `${color}: ${captureBase}${target} (${squareName(from.r, from.c)}→${target})`;
-  }
-  return `${color}: ${prefix}${target} (${squareName(from.r, from.c)}→${target})`;
-}
-
-function renderHistory() {
-  moveHistoryEl.innerHTML = '';
-  moveHistory.forEach((entry) => {
-    const li = document.createElement('li');
-    li.textContent = entry;
-    moveHistoryEl.appendChild(li);
-  });
-  moveHistoryEl.scrollTop = moveHistoryEl.scrollHeight;
 }
 
 function initPalettes() {
@@ -116,11 +77,23 @@ function createPaletteItem(code) {
 function setMode(newMode) {
   mode = newMode;
   document.getElementById('tool-move').classList.toggle('active', mode === 'move');
-  document.getElementById('tool-erase').classList.toggle('active', mode === 'erase');
   if (mode !== 'place') {
     document.querySelectorAll('.palette-item').forEach(i => i.classList.remove('active'));
     selectedPieceCode = null;
   }
+}
+
+function showFloatingPiece(code, x, y) {
+  floatingPieceEl.textContent = PIECE_UNICODE[code];
+  floatingPieceEl.className = `floating-piece ${code[0]}`;
+  floatingPieceEl.style.left = `${x}px`;
+  floatingPieceEl.style.top = `${y}px`;
+  floatingPieceEl.style.display = 'flex';
+}
+
+function hideFloatingPiece() {
+  floatingPieceEl.style.display = 'none';
+  floatingPieceEl.textContent = '';
 }
 
 function executeMove(from, to) {
@@ -128,14 +101,25 @@ function executeMove(from, to) {
   const movingPiece = board[from.r][from.c];
   if (!movingPiece) return;
 
-  const targetPiece = board[to.r][to.c];
   board[to.r][to.c] = movingPiece;
   board[from.r][from.c] = null;
   selectedSquare = null;
-
-  moveHistory.push(formatMove(movingPiece, from, to, targetPiece));
-  renderHistory();
   renderBoard();
+}
+
+function getSquareFromClientXY(clientX, clientY) {
+  const rect = boardEl.getBoundingClientRect();
+  if (
+    clientX < rect.left ||
+    clientX > rect.right ||
+    clientY < rect.top ||
+    clientY > rect.bottom
+  ) {
+    return null;
+  }
+  const c = Math.min(7, Math.max(0, Math.floor(((clientX - rect.left) / rect.width) * 8)));
+  const r = Math.min(7, Math.max(0, Math.floor(((clientY - rect.top) / rect.height) * 8)));
+  return { r, c };
 }
 
 function renderBoard() {
@@ -149,12 +133,15 @@ function renderBoard() {
       sq.dataset.r = r;
       sq.dataset.c = c;
 
-      if (selectedSquare && selectedSquare.r === r && selectedSquare.c === c) {
+      const isHiddenByDrag =
+        isDraggingPiece && dragSource && dragSource.r === r && dragSource.c === c;
+
+      if (!isHiddenByDrag && selectedSquare && selectedSquare.r === r && selectedSquare.c === c) {
         sq.classList.add('selected');
       }
 
       const code = board[r][c];
-      if (code) {
+      if (code && !isHiddenByDrag) {
         const piece = document.createElement('span');
         piece.className = `piece ${code[0]}`;
         piece.textContent = PIECE_UNICODE[code];
@@ -173,53 +160,21 @@ function renderBoard() {
           renderArrows();
         }
 
-        if (mode === 'erase') {
-          if (board[r][c]) {
-            board[r][c] = null;
-            renderBoard();
-          }
-          return;
-        }
-
         if (mode === 'place' && selectedPieceCode) {
           board[r][c] = selectedPieceCode;
           renderBoard();
           return;
         }
 
-        // 'move' modu: sürükleme başlatma veya tıklama ile oynatma
-        didDragMove = false;
-        if (selectedSquare) {
-          if (selectedSquare.r === r && selectedSquare.c === c) {
-            selectedSquare = null;
-            renderBoard();
-          } else {
-            executeMove(selectedSquare, { r, c });
-          }
-        } else if (board[r][c]) {
-          dragSource = { r, c };
-        }
-      });
-
-      sq.addEventListener('mouseup', (e) => {
-        if (e.button === 2 && rightDragStart) {
-          if (rightDragStart.r !== r || rightDragStart.c !== c) {
-            arrows.push({ from: rightDragStart, to: { r, c } });
-            renderArrows();
-          }
-          rightDragStart = null;
+        // 'move' modu: önce seçili kare varsa hedefe oyna, yoksa sürükleme başlat
+        if (selectedSquare && !(selectedSquare.r === r && selectedSquare.c === c)) {
+          executeMove(selectedSquare, { r, c });
           return;
         }
 
-        if (e.button === 0 && dragSource) {
-          if (dragSource.r !== r || dragSource.c !== c) {
-            didDragMove = true;
-            executeMove(dragSource, { r, c });
-          } else if (!didDragMove) {
-            selectedSquare = { r, c };
-            renderBoard();
-          }
-          dragSource = null;
+        if (board[r][c]) {
+          dragSource = { r, c };
+          isDraggingPiece = false;
         }
       });
 
@@ -231,19 +186,103 @@ function renderBoard() {
   renderArrows();
 }
 
-window.addEventListener('mouseup', () => {
-  dragSource = null;
-  rightDragStart = null;
+window.addEventListener('mousemove', (e) => {
+  if (!dragSource || mode !== 'move') return;
+  const pieceCode = board[dragSource.r][dragSource.c];
+  if (!pieceCode) return;
+
+  if (!isDraggingPiece) {
+    isDraggingPiece = true;
+    renderBoard();
+  }
+  showFloatingPiece(pieceCode, e.clientX, e.clientY);
+});
+
+window.addEventListener('mouseup', (e) => {
+  if (e.button === 2 && rightDragStart) {
+    const target = getSquareFromClientXY(e.clientX, e.clientY);
+    if (target && (rightDragStart.r !== target.r || rightDragStart.c !== target.c)) {
+      const existingIndex = arrows.findIndex(
+        a =>
+          a.from.r === rightDragStart.r &&
+          a.from.c === rightDragStart.c &&
+          a.to.r === target.r &&
+          a.to.c === target.c
+      );
+      if (existingIndex >= 0) {
+        arrows.splice(existingIndex, 1);
+      } else {
+        arrows.push({ from: { ...rightDragStart }, to: target });
+      }
+      renderArrows();
+    }
+    rightDragStart = null;
+    return;
+  }
+
+  if (e.button === 0 && dragSource) {
+    const target = getSquareFromClientXY(e.clientX, e.clientY);
+    const wasDragging = isDraggingPiece;
+
+    dragSource = null;
+    isDraggingPiece = false;
+    hideFloatingPiece();
+
+    if (target && (target.r !== undefined && target.c !== undefined)) {
+      const sameSquare =
+        selectedSquare && selectedSquare.r === target.r && selectedSquare.c === target.c;
+      const clickedSourceAgain =
+        !wasDragging &&
+        board[target.r][target.c] &&
+        (!selectedSquare || (selectedSquare.r === target.r && selectedSquare.c === target.c));
+
+      if (wasDragging) {
+        if (target.r !== Math.floor(((e.clientY - boardEl.getBoundingClientRect().top) / boardEl.getBoundingClientRect().height) * 8) || true) {
+          // Zaten target hesaplandı
+        }
+        // Sürükleme bırakıldı
+        const src = getSquareFromClientXY(e.clientX, e.clientY);
+        renderBoard();
+        if (src) {
+          // Kaynak kareyi bulmak için önceki değeri tutalım
+        }
+      } else if (clickedSourceAgain) {
+        selectedSquare = sameSquare ? null : { r: target.r, c: target.c };
+        renderBoard();
+      } else if (selectedSquare) {
+        executeMove(selectedSquare, target);
+      }
+    } else {
+      renderBoard();
+    }
+  }
+});
+
+// Sürükleme bırakma mantığını tek ve net hale getirelim
+let activeDragOrigin = null;
+
+boardEl.addEventListener('mousedown', (e) => {
+  if (e.button !== 0 || mode !== 'move') return;
+  const sq = getSquareFromClientXY(e.clientX, e.clientY);
+  if (!sq) return;
+  if (!selectedSquare && board[sq.r][sq.c]) {
+    activeDragOrigin = { r: sq.r, c: sq.c };
+  }
+}, true);
+
+window.addEventListener('mouseup', (e) => {
+  if (e.button !== 0 || !activeDragOrigin) return;
+  const origin = activeDragOrigin;
+  activeDragOrigin = null;
+
+  const dropSq = getSquareFromClientXY(e.clientX, e.clientY);
+  if (dropSq && (dropSq.r !== origin.r || dropSq.c !== origin.c)) {
+    executeMove(origin, dropSq);
+  }
 });
 
 function renderArrows() {
-  arrowLayerEl.innerHTML = `
-    <defs>
-      <marker id="arrowhead" markerWidth="4" markerHeight="4" refX="2.2" refY="2" orient="auto">
-        <polygon points="0 0, 4 2, 0 4" fill="rgba(234, 179, 8, 0.85)" />
-      </marker>
-    </defs>
-  `;
+  arrowLayerEl.innerHTML = '';
 
   arrows.forEach(({ from, to }) => {
     const x1 = from.c * 100 + 50;
@@ -251,16 +290,51 @@ function renderArrows() {
     const x2 = to.c * 100 + 50;
     const y2 = to.r * 100 + 50;
 
-    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-    line.setAttribute('x1', x1);
-    line.setAttribute('y1', y1);
-    line.setAttribute('x2', x2);
-    line.setAttribute('y2', y2);
-    line.setAttribute('stroke', 'rgba(234, 179, 8, 0.85)');
-    line.setAttribute('stroke-width', '14');
-    line.setAttribute('stroke-linecap', 'round');
-    line.setAttribute('marker-end', 'url(#arrowhead)');
-    arrowLayerEl.appendChild(line);
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) return;
+
+    const ux = dx / len;
+    const uy = dy / len;
+    const px = -uy;
+    const py = ux;
+
+    // Tek parça temiz ok geometrisi (gövde + üçgen uç)
+    const headLen = 38;
+    const headHalfWidth = 28;
+    const shaftHalfWidth = 11;
+    const tipX = x2 - ux * 6;
+    const tipY = y2 - uy * 6;
+    const baseX = tipX - ux * headLen;
+    const baseY = tipY - uy * headLen;
+
+    const p1x = x1 + px * shaftHalfWidth;
+    const p1y = y1 + py * shaftHalfWidth;
+    const p2x = baseX + px * shaftHalfWidth;
+    const p2y = baseY + py * shaftHalfWidth;
+    const p3x = baseX + px * headHalfWidth;
+    const p3y = baseY + py * headHalfWidth;
+    const p4x = tipX;
+    const p4y = tipY;
+    const p5x = baseX - px * headHalfWidth;
+    const p5y = baseY - py * headHalfWidth;
+    const p6x = baseX - px * shaftHalfWidth;
+    const p6y = baseY - py * shaftHalfWidth;
+    const p7x = x1 - px * shaftHalfWidth;
+    const p7y = y1 - py * shaftHalfWidth;
+
+    const polygon = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+    polygon.setAttribute(
+      'points',
+      `${p1x},${p1y} ${p2x},${p2y} ${p3x},${p3y} ${p4x},${p4y} ${p5x},${p5y} ${p6x},${p6y} ${p7x},${p7y}`
+    );
+    polygon.setAttribute('fill', 'rgba(234, 179, 8, 0.88)');
+    polygon.setAttribute('stroke', 'rgba(180, 120, 0, 0.9)');
+    polygon.setAttribute('stroke-width', '2');
+    polygon.setAttribute('stroke-linejoin', 'round');
+
+    arrowLayerEl.appendChild(polygon);
   });
 }
 
@@ -293,29 +367,20 @@ function updateEvalBar() {
 }
 
 document.getElementById('tool-move').addEventListener('click', () => setMode('move'));
-document.getElementById('tool-erase').addEventListener('click', () => setMode('erase'));
 document.getElementById('clear-arrows').addEventListener('click', () => {
   arrows = [];
   renderArrows();
-});
-document.getElementById('clear-history').addEventListener('click', () => {
-  moveHistory = [];
-  renderHistory();
 });
 document.getElementById('reset-board').addEventListener('click', () => {
   board = cloneGrid(START_FEN_ROWS);
   selectedSquare = null;
   arrows = [];
-  moveHistory = [];
-  renderHistory();
   renderBoard();
 });
 document.getElementById('empty-board').addEventListener('click', () => {
   board = Array.from({ length: 8 }, () => Array(8).fill(null));
   selectedSquare = null;
   arrows = [];
-  moveHistory = [];
-  renderHistory();
   renderBoard();
 });
 
