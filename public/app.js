@@ -23,39 +23,105 @@ const PIECE_VALUES = {
 };
 
 const START_FEN_ROWS = [
-  ['br','bn','bb','bq','bk','bb','bn','br'],
-  ['bp','bp','bp','bp','bp','bp','bp','bp'],
-  [null,null,null,null,null,null,null,null],
-  [null,null,null,null,null,null,null,null],
-  [null,null,null,null,null,null,null,null],
-  [null,null,null,null,null,null,null,null],
-  ['wp','wp','wp','wp','wp','wp','wp','wp'],
-  ['wr','wn','wb','wq','wk','wb','wn','wr']
+  ['br', 'bn', 'bb', 'bq', 'bk', 'bb', 'bn', 'br'],
+  ['bp', 'bp', 'bp', 'bp', 'bp', 'bp', 'bp', 'bp'],
+  [null, null, null, null, null, null, null, null],
+  [null, null, null, null, null, null, null, null],
+  [null, null, null, null, null, null, null, null],
+  [null, null, null, null, null, null, null, null],
+  ['wp', 'wp', 'wp', 'wp', 'wp', 'wp', 'wp', 'wp'],
+  ['wr', 'wn', 'wb', 'wq', 'wk', 'wb', 'wn', 'wr']
 ];
+
+const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 
 let board = cloneGrid(START_FEN_ROWS);
 let turn = 'w'; // 'w' | 'b'
-let mode = 'move'; // 'move' | 'place'
+let flipped = false;
+let mode = 'move'; // 'move' | 'place' | 'erase' | 'mate'
 let selectedPieceCode = null;
 let selectedSquare = null; // { r, c }
 let dragSource = null; // { r, c }
 let isDraggingPiece = false;
 let arrows = []; // { from: {r,c}, to: {r,c} }
 let rightDragStart = null;
+let manualMatedSquares = new Set(); // "r,c"
+
+let undoStack = [];
+let redoStack = [];
 
 const boardEl = document.getElementById('board');
 const arrowLayerEl = document.getElementById('arrow-layer');
 const evalFillEl = document.getElementById('eval-fill');
 const evalScoreEl = document.getElementById('eval-score');
 const floatingPieceEl = document.getElementById('floating-piece');
-const checkmateBadgeEl = document.getElementById('checkmate-badge');
+const turnDotEl = document.getElementById('turn-dot');
+const turnLabelEl = document.getElementById('turn-label');
+const fenInputEl = document.getElementById('fen-input');
+const undoBtn = document.getElementById('undo-btn');
+const redoBtn = document.getElementById('redo-btn');
 
 function cloneGrid(grid) {
   return grid.map(row => [...row]);
 }
 
+function sqKey(r, c) {
+  return `${r},${c}`;
+}
+
 function isKing(code) {
   return Boolean(code && code[1] === 'k');
+}
+
+function toDisplayCoords(r, c) {
+  return flipped ? { dr: 7 - r, dc: 7 - c } : { dr: r, dc: c };
+}
+
+function fromDisplayCoords(dr, dc) {
+  return flipped ? { r: 7 - dr, c: 7 - dc } : { r: dr, c: dc };
+}
+
+function snapshotState() {
+  return {
+    board: cloneGrid(board),
+    turn,
+    manualMatedSquares: [...manualMatedSquares]
+  };
+}
+
+function restoreState(snap) {
+  board = cloneGrid(snap.board);
+  turn = snap.turn;
+  manualMatedSquares = new Set(snap.manualMatedSquares);
+  selectedSquare = null;
+  updateHistoryButtons();
+  renderBoard();
+}
+
+function pushUndoState() {
+  undoStack.push(snapshotState());
+  if (undoStack.length > 80) undoStack.shift();
+  redoStack = [];
+  updateHistoryButtons();
+}
+
+function undo() {
+  if (undoStack.length === 0) return;
+  redoStack.push(snapshotState());
+  const prev = undoStack.pop();
+  restoreState(prev);
+}
+
+function redo() {
+  if (redoStack.length === 0) return;
+  undoStack.push(snapshotState());
+  const next = redoStack.pop();
+  restoreState(next);
+}
+
+function updateHistoryButtons() {
+  undoBtn.disabled = undoStack.length === 0;
+  redoBtn.disabled = redoStack.length === 0;
 }
 
 function findKing(grid, color) {
@@ -234,35 +300,94 @@ function isColorInCheckmate(grid, color) {
   const kingPos = findKing(grid, color);
   if (!kingPos) return false;
   const enemy = color === 'w' ? 'b' : 'w';
-  const inCheck = isSquareAttacked(grid, kingPos.r, kingPos.c, enemy);
-  const canEscape = hasAnyLegalEscape(grid, color);
-  return inCheck && !canEscape;
+  return (
+    isSquareAttacked(grid, kingPos.r, kingPos.c, enemy) &&
+    !hasAnyLegalEscape(grid, color)
+  );
 }
 
-function getCheckmatedKingSquare() {
-  // Önce sırası gelen krala bak, değilse diğer kralı kontrol et
-  const order = turn === 'w' ? ['w', 'b'] : ['b', 'w'];
-  for (const color of order) {
-    if (isColorInCheckmate(board, color)) {
-      return findKing(board, color);
+function getMatedSquareSet() {
+  const mated = new Set();
+
+  for (const key of manualMatedSquares) {
+    const [r, c] = key.split(',').map(Number);
+    if (isKing(board[r]?.[c])) {
+      mated.add(key);
+    } else {
+      manualMatedSquares.delete(key);
     }
   }
-  return null;
-}
 
-function updateCheckmateBadge(matedKing) {
-  if (!checkmateBadgeEl) return;
-
-  if (!matedKing) {
-    checkmateBadgeEl.style.display = 'none';
-    return;
+  for (const color of ['w', 'b']) {
+    if (isColorInCheckmate(board, color)) {
+      const pos = findKing(board, color);
+      if (pos) mated.add(sqKey(pos.r, pos.c));
+    }
   }
 
-  const leftPercent = ((matedKing.c + 0.5) / 8) * 100;
-  const topPercent = ((matedKing.r + 0.12) / 8) * 100;
-  checkmateBadgeEl.style.left = `${leftPercent}%`;
-  checkmateBadgeEl.style.top = `${topPercent}%`;
-  checkmateBadgeEl.style.display = 'block';
+  return mated;
+}
+
+function boardToFEN() {
+  const rows = [];
+  for (let r = 0; r < 8; r++) {
+    let empty = 0;
+    let rowStr = '';
+    for (let c = 0; c < 8; c++) {
+      const code = board[r][c];
+      if (!code) {
+        empty++;
+      } else {
+        if (empty > 0) {
+          rowStr += empty;
+          empty = 0;
+        }
+        const ch = code[0] === 'w' ? code[1].toUpperCase() : code[1].toLowerCase();
+        rowStr += ch;
+      }
+    }
+    if (empty > 0) rowStr += empty;
+    rows.push(rowStr);
+  }
+  return `${rows.join('/')} ${turn} - - 0 1`;
+}
+
+function loadFEN(fenText) {
+  const cleaned = fenText.trim();
+  if (!cleaned) return false;
+
+  const parts = cleaned.split(/\s+/);
+  const rows = parts[0].split('/');
+  if (rows.length !== 8) return false;
+
+  const validTypes = new Set(['p', 'n', 'b', 'r', 'q', 'k']);
+  const nextBoard = [];
+
+  for (let r = 0; r < 8; r++) {
+    const row = [];
+    for (const ch of rows[r]) {
+      if (ch >= '1' && ch <= '8') {
+        const count = Number(ch);
+        for (let i = 0; i < count; i++) row.push(null);
+      } else {
+        const lower = ch.toLowerCase();
+        if (!validTypes.has(lower)) return false;
+        const color = ch === ch.toUpperCase() ? 'w' : 'b';
+        row.push(`${color}${lower}`);
+      }
+    }
+    if (row.length !== 8) return false;
+    nextBoard.push(row);
+  }
+
+  pushUndoState();
+  board = nextBoard;
+  turn = parts[1] === 'b' ? 'b' : 'w';
+  manualMatedSquares.clear();
+  selectedSquare = null;
+  arrows = [];
+  renderBoard();
+  return true;
 }
 
 function createPieceImg(code, className, isFallen = false) {
@@ -299,10 +424,10 @@ function createPaletteItem(code) {
       setMode('move');
       return;
     }
+    setMode('place');
     el.classList.add('active');
     selectedPieceCode = code;
     selectedSquare = null;
-    setMode('place');
   });
   return el;
 }
@@ -310,6 +435,9 @@ function createPaletteItem(code) {
 function setMode(newMode) {
   mode = newMode;
   document.getElementById('tool-move').classList.toggle('active', mode === 'move');
+  document.getElementById('tool-erase').classList.toggle('active', mode === 'erase');
+  document.getElementById('tool-mate').classList.toggle('active', mode === 'mate');
+
   if (mode !== 'place') {
     document.querySelectorAll('.palette-item').forEach(i => i.classList.remove('active'));
     selectedPieceCode = null;
@@ -341,8 +469,21 @@ function executeMove(from, to) {
     return;
   }
 
+  pushUndoState();
+
+  const fromKey = sqKey(from.r, from.c);
+  const toKey = sqKey(to.r, to.c);
+  const wasManuallyMated = manualMatedSquares.has(fromKey);
+
   board[to.r][to.c] = movingPiece;
   board[from.r][from.c] = null;
+
+  manualMatedSquares.delete(fromKey);
+  manualMatedSquares.delete(toKey);
+  if (wasManuallyMated && isKing(movingPiece)) {
+    manualMatedSquares.add(toKey);
+  }
+
   turn = movingPiece[0] === 'w' ? 'b' : 'w';
   selectedSquare = null;
   renderBoard();
@@ -350,7 +491,32 @@ function executeMove(from, to) {
 
 function placePieceAt(r, c, code) {
   if (isKing(board[r][c])) return;
+  if (board[r][c] === code) return;
+
+  pushUndoState();
   board[r][c] = code;
+  manualMatedSquares.delete(sqKey(r, c));
+  renderBoard();
+}
+
+function erasePieceAt(r, c) {
+  if (!board[r][c]) return;
+  pushUndoState();
+  board[r][c] = null;
+  manualMatedSquares.delete(sqKey(r, c));
+  selectedSquare = null;
+  renderBoard();
+}
+
+function toggleManualMate(r, c) {
+  if (!isKing(board[r][c])) return;
+  pushUndoState();
+  const key = sqKey(r, c);
+  if (manualMatedSquares.has(key)) {
+    manualMatedSquares.delete(key);
+  } else {
+    manualMatedSquares.add(key);
+  }
   renderBoard();
 }
 
@@ -364,24 +530,45 @@ function getSquareFromClientXY(clientX, clientY) {
   ) {
     return null;
   }
-  const c = Math.min(7, Math.max(0, Math.floor(((clientX - rect.left) / rect.width) * 8)));
-  const r = Math.min(7, Math.max(0, Math.floor(((clientY - rect.top) / rect.height) * 8)));
-  return { r, c };
+  const dc = Math.min(7, Math.max(0, Math.floor(((clientX - rect.left) / rect.width) * 8)));
+  const dr = Math.min(7, Math.max(0, Math.floor(((clientY - rect.top) / rect.height) * 8)));
+  return fromDisplayCoords(dr, dc);
+}
+
+function updateTurnUI() {
+  turnDotEl.className = `turn-dot ${turn === 'w' ? 'white' : 'black'}`;
+  turnLabelEl.textContent = turn === 'w' ? 'Sıra: Beyaz' : 'Sıra: Siyah';
 }
 
 function renderBoard() {
   boardEl.innerHTML = '';
-  const matedKing = getCheckmatedKingSquare();
+  const matedSet = getMatedSquareSet();
 
-  for (let r = 0; r < 8; r++) {
-    for (let c = 0; c < 8; c++) {
+  for (let dr = 0; dr < 8; dr++) {
+    for (let dc = 0; dc < 8; dc++) {
+      const { r, c } = fromDisplayCoords(dr, dc);
       const sq = document.createElement('div');
       const isLight = (r + c) % 2 === 0;
-      const isMatedSquare = Boolean(matedKing && matedKing.r === r && matedKing.c === c);
+      const key = sqKey(r, c);
+      const isMatedSquare = matedSet.has(key);
 
       sq.className = `square ${isLight ? 'light' : 'dark'}${isMatedSquare ? ' checkmate' : ''}`;
       sq.dataset.r = r;
       sq.dataset.c = c;
+
+      if (dc === 0) {
+        const rankEl = document.createElement('span');
+        rankEl.className = 'coord coord-rank';
+        rankEl.textContent = String(8 - r);
+        sq.appendChild(rankEl);
+      }
+
+      if (dr === 7) {
+        const fileEl = document.createElement('span');
+        fileEl.className = 'coord coord-file';
+        fileEl.textContent = FILES[c];
+        sq.appendChild(fileEl);
+      }
 
       const isHiddenByDrag =
         isDraggingPiece && dragSource && dragSource.r === r && dragSource.c === c;
@@ -407,6 +594,16 @@ function renderBoard() {
           renderArrows();
         }
 
+        if (mode === 'mate') {
+          toggleManualMate(r, c);
+          return;
+        }
+
+        if (mode === 'erase') {
+          erasePieceAt(r, c);
+          return;
+        }
+
         if (mode === 'place' && selectedPieceCode) {
           placePieceAt(r, c, selectedPieceCode);
           return;
@@ -427,9 +624,10 @@ function renderBoard() {
     }
   }
 
+  updateTurnUI();
   updateEvalBar();
   renderArrows();
-  updateCheckmateBadge(matedKing);
+  fenInputEl.value = boardToFEN();
 }
 
 window.addEventListener('mousemove', (e) => {
@@ -441,10 +639,9 @@ window.addEventListener('mousemove', (e) => {
     isDraggingPiece = true;
     renderBoard();
   }
-  const matedKing = getCheckmatedKingSquare();
-  const isMatedKing = Boolean(
-    matedKing && matedKing.r === dragSource.r && matedKing.c === dragSource.c && isKing(pieceCode)
-  );
+  const matedSet = getMatedSquareSet();
+  const isMatedKing =
+    matedSet.has(sqKey(dragSource.r, dragSource.c)) && isKing(pieceCode);
   showFloatingPiece(pieceCode, e.clientX, e.clientY, isMatedKing);
 });
 
@@ -504,14 +701,32 @@ window.addEventListener('mouseup', (e) => {
   }
 });
 
+window.addEventListener('keydown', (e) => {
+  if (document.activeElement === fenInputEl) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    if (e.shiftKey) {
+      redo();
+    } else {
+      undo();
+    }
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+    e.preventDefault();
+    redo();
+  }
+});
+
 function renderArrows() {
   arrowLayerEl.innerHTML = '';
 
   arrows.forEach(({ from, to }) => {
-    const x1 = from.c * 100 + 50;
-    const y1 = from.r * 100 + 50;
-    const x2 = to.c * 100 + 50;
-    const y2 = to.r * 100 + 50;
+    const fromDisp = toDisplayCoords(from.r, from.c);
+    const toDisp = toDisplayCoords(to.r, to.c);
+
+    const x1 = fromDisp.dc * 100 + 50;
+    const y1 = fromDisp.dr * 100 + 50;
+    const x2 = toDisp.dc * 100 + 50;
+    const y2 = toDisp.dr * 100 + 50;
 
     const dx = x2 - x1;
     const dy = y2 - y1;
@@ -585,28 +800,78 @@ function updateEvalBar() {
   evalFillEl.style.height = `${percent}%`;
   const formatted = (score >= 0 ? '+' : '') + score.toFixed(1);
   evalScoreEl.textContent = formatted;
-  evalScoreEl.style.color = percent > 50 ? '#18181b' : '#f4f4f5';
+  evalScoreEl.style.color = percent > 12 ? '#18181b' : '#f4f4f5';
 }
 
 document.getElementById('tool-move').addEventListener('click', () => setMode('move'));
+document.getElementById('tool-erase').addEventListener('click', () => setMode('erase'));
+document.getElementById('tool-mate').addEventListener('click', () => setMode('mate'));
+
+document.getElementById('turn-toggle').addEventListener('click', () => {
+  pushUndoState();
+  turn = turn === 'w' ? 'b' : 'w';
+  renderBoard();
+});
+
+document.getElementById('flip-board').addEventListener('click', () => {
+  flipped = !flipped;
+  renderBoard();
+});
+
+undoBtn.addEventListener('click', undo);
+redoBtn.addEventListener('click', redo);
+
 document.getElementById('clear-arrows').addEventListener('click', () => {
   arrows = [];
   renderArrows();
 });
+
+document.getElementById('fen-load').addEventListener('click', () => {
+  const ok = loadFEN(fenInputEl.value);
+  if (!ok) {
+    fenInputEl.style.borderColor = '#ef4444';
+    setTimeout(() => {
+      fenInputEl.style.borderColor = '';
+    }, 900);
+  }
+});
+
+document.getElementById('fen-copy').addEventListener('click', async () => {
+  const fen = boardToFEN();
+  fenInputEl.value = fen;
+  try {
+    await navigator.clipboard.writeText(fen);
+    const btn = document.getElementById('fen-copy');
+    const oldText = btn.textContent;
+    btn.textContent = 'Kopyalandı';
+    setTimeout(() => {
+      btn.textContent = oldText;
+    }, 1000);
+  } catch (_) {}
+});
+
 document.getElementById('reset-board').addEventListener('click', () => {
+  pushUndoState();
   board = cloneGrid(START_FEN_ROWS);
   turn = 'w';
+  manualMatedSquares.clear();
   selectedSquare = null;
   arrows = [];
+  setMode('move');
   renderBoard();
 });
+
 document.getElementById('empty-board').addEventListener('click', () => {
+  pushUndoState();
   board = Array.from({ length: 8 }, () => Array(8).fill(null));
   turn = 'w';
+  manualMatedSquares.clear();
   selectedSquare = null;
   arrows = [];
+  setMode('move');
   renderBoard();
 });
 
 initPalettes();
+updateHistoryButtons();
 renderBoard();
