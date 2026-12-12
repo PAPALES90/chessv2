@@ -48,7 +48,6 @@ const arrowLayerEl = document.getElementById('arrow-layer');
 const evalFillEl = document.getElementById('eval-fill');
 const evalScoreEl = document.getElementById('eval-score');
 const floatingPieceEl = document.getElementById('floating-piece');
-const checkmateBadgeEl = document.getElementById('checkmate-badge');
 
 function cloneGrid(grid) {
   return grid.map(row => [...row]);
@@ -235,33 +234,25 @@ function hasAnyLegalEscape(grid, color) {
   return false;
 }
 
-function updateCheckmateBadge() {
+function getCheckmatedKingSquare() {
   const kingPos = findKing(board, turn);
-  if (!kingPos) {
-    checkmateBadgeEl.style.display = 'none';
-    return;
-  }
+  if (!kingPos) return null;
 
   const enemy = turn === 'w' ? 'b' : 'w';
   const inCheck = isSquareAttacked(board, kingPos.r, kingPos.c, enemy);
   const canEscape = hasAnyLegalEscape(board, turn);
 
   if (inCheck && !canEscape) {
-    const leftPercent = ((kingPos.c + 0.5) / 8) * 100;
-    const topPercent = ((kingPos.r + 0.12) / 8) * 100;
-    checkmateBadgeEl.style.left = `${leftPercent}%`;
-    checkmateBadgeEl.style.top = `${topPercent}%`;
-    checkmateBadgeEl.style.display = 'block';
-  } else {
-    checkmateBadgeEl.style.display = 'none';
+    return kingPos;
   }
+  return null;
 }
 
-function createPieceImg(code, className) {
+function createPieceImg(code, className, isFallen = false) {
   const img = document.createElement('img');
   img.src = PIECE_IMAGES[code];
   img.alt = code;
-  img.className = className;
+  img.className = isFallen ? `${className} fallen-king` : className;
   img.draggable = false;
   return img;
 }
@@ -308,9 +299,9 @@ function setMode(newMode) {
   }
 }
 
-function showFloatingPiece(code, x, y) {
+function showFloatingPiece(code, x, y, isFallen = false) {
   floatingPieceEl.innerHTML = '';
-  floatingPieceEl.appendChild(createPieceImg(code, 'floating-piece-img'));
+  floatingPieceEl.appendChild(createPieceImg(code, 'floating-piece-img', isFallen));
   floatingPieceEl.className = `floating-piece ${code[0]}`;
   floatingPieceEl.style.left = `${x}px`;
   floatingPieceEl.style.top = `${y}px`;
@@ -365,12 +356,15 @@ function getSquareFromClientXY(clientX, clientY) {
 
 function renderBoard() {
   boardEl.innerHTML = '';
+  const matedKing = getCheckmatedKingSquare();
 
   for (let r = 0; r < 8; r++) {
     for (let c = 0; c < 8; c++) {
       const sq = document.createElement('div');
       const isLight = (r + c) % 2 === 0;
-      sq.className = `square ${isLight ? 'light' : 'dark'}`;
+      const isMatedSquare = Boolean(matedKing && matedKing.r === r && matedKing.c === c);
+
+      sq.className = `square ${isLight ? 'light' : 'dark'}${isMatedSquare ? ' checkmate' : ''}`;
       sq.dataset.r = r;
       sq.dataset.c = c;
 
@@ -383,7 +377,7 @@ function renderBoard() {
 
       const code = board[r][c];
       if (code && !isHiddenByDrag) {
-        sq.appendChild(createPieceImg(code, `piece ${code[0]}`));
+        sq.appendChild(createPieceImg(code, `piece ${code[0]}`, isMatedSquare && isKing(code)));
       }
 
       sq.addEventListener('mousedown', (e) => {
@@ -420,7 +414,6 @@ function renderBoard() {
 
   updateEvalBar();
   renderArrows();
-  updateCheckmateBadge();
 }
 
 window.addEventListener('mousemove', (e) => {
@@ -432,7 +425,11 @@ window.addEventListener('mousemove', (e) => {
     isDraggingPiece = true;
     renderBoard();
   }
-  showFloatingPiece(pieceCode, e.clientX, e.clientY);
+  const matedKing = getCheckmatedKingSquare();
+  const isMatedKing = Boolean(
+    matedKing && matedKing.r === dragSource.r && matedKing.c === dragSource.c && isKing(pieceCode)
+  );
+  showFloatingPiece(pieceCode, e.clientX, e.clientY, isMatedKing);
 });
 
 window.addEventListener('mouseup', (e) => {
