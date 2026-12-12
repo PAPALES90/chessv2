@@ -48,6 +48,7 @@ const arrowLayerEl = document.getElementById('arrow-layer');
 const evalFillEl = document.getElementById('eval-fill');
 const evalScoreEl = document.getElementById('eval-score');
 const floatingPieceEl = document.getElementById('floating-piece');
+const checkmateBadgeEl = document.getElementById('checkmate-badge');
 
 function cloneGrid(grid) {
   return grid.map(row => [...row]);
@@ -69,7 +70,6 @@ function findKing(grid, color) {
 }
 
 function isSquareAttacked(grid, targetR, targetC, byColor) {
-  // Piyon saldırıları
   const pawnDir = byColor === 'w' ? -1 : 1;
   const pawnFromR = targetR - pawnDir;
   if (pawnFromR >= 0 && pawnFromR < 8) {
@@ -77,7 +77,6 @@ function isSquareAttacked(grid, targetR, targetC, byColor) {
     if (targetC + 1 < 8 && grid[pawnFromR][targetC + 1] === `${byColor}p`) return true;
   }
 
-  // At saldırıları
   const knightOffsets = [
     [-2, -1], [-2, 1], [-1, -2], [-1, 2],
     [1, -2], [1, 2], [2, -1], [2, 1]
@@ -90,7 +89,6 @@ function isSquareAttacked(grid, targetR, targetC, byColor) {
     }
   }
 
-  // Şah saldırıları (bitişik 1 kare)
   for (let dr = -1; dr <= 1; dr++) {
     for (let dc = -1; dc <= 1; dc++) {
       if (dr === 0 && dc === 0) continue;
@@ -102,7 +100,6 @@ function isSquareAttacked(grid, targetR, targetC, byColor) {
     }
   }
 
-  // Çapraz saldırılar (Fil ve Vezir)
   const diagDirs = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
   for (const [dr, dc] of diagDirs) {
     let nr = targetR + dr;
@@ -118,7 +115,6 @@ function isSquareAttacked(grid, targetR, targetC, byColor) {
     }
   }
 
-  // Düz hat saldırıları (Kale ve Vezir)
   const orthoDirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
   for (const [dr, dc] of orthoDirs) {
     let nr = targetR + dr;
@@ -147,7 +143,7 @@ function getPseudoLegalMovesForSquare(grid, r, c) {
   const canLand = (tr, tc) => {
     if (tr < 0 || tr >= 8 || tc < 0 || tc >= 8) return false;
     const dest = grid[tr][tc];
-    if (isKing(dest)) return false; // Şah yenemez
+    if (isKing(dest)) return false;
     return !dest || dest[0] !== color;
   };
 
@@ -234,18 +230,39 @@ function hasAnyLegalEscape(grid, color) {
   return false;
 }
 
+function isColorInCheckmate(grid, color) {
+  const kingPos = findKing(grid, color);
+  if (!kingPos) return false;
+  const enemy = color === 'w' ? 'b' : 'w';
+  const inCheck = isSquareAttacked(grid, kingPos.r, kingPos.c, enemy);
+  const canEscape = hasAnyLegalEscape(grid, color);
+  return inCheck && !canEscape;
+}
+
 function getCheckmatedKingSquare() {
-  const kingPos = findKing(board, turn);
-  if (!kingPos) return null;
-
-  const enemy = turn === 'w' ? 'b' : 'w';
-  const inCheck = isSquareAttacked(board, kingPos.r, kingPos.c, enemy);
-  const canEscape = hasAnyLegalEscape(board, turn);
-
-  if (inCheck && !canEscape) {
-    return kingPos;
+  // Önce sırası gelen krala bak, değilse diğer kralı kontrol et
+  const order = turn === 'w' ? ['w', 'b'] : ['b', 'w'];
+  for (const color of order) {
+    if (isColorInCheckmate(board, color)) {
+      return findKing(board, color);
+    }
   }
   return null;
+}
+
+function updateCheckmateBadge(matedKing) {
+  if (!checkmateBadgeEl) return;
+
+  if (!matedKing) {
+    checkmateBadgeEl.style.display = 'none';
+    return;
+  }
+
+  const leftPercent = ((matedKing.c + 0.5) / 8) * 100;
+  const topPercent = ((matedKing.r + 0.12) / 8) * 100;
+  checkmateBadgeEl.style.left = `${leftPercent}%`;
+  checkmateBadgeEl.style.top = `${topPercent}%`;
+  checkmateBadgeEl.style.display = 'block';
 }
 
 function createPieceImg(code, className, isFallen = false) {
@@ -318,7 +335,6 @@ function executeMove(from, to) {
   const movingPiece = board[from.r][from.c];
   if (!movingPiece) return;
 
-  // Kral yenemez
   if (isKing(board[to.r][to.c])) {
     selectedSquare = null;
     renderBoard();
@@ -333,7 +349,6 @@ function executeMove(from, to) {
 }
 
 function placePieceAt(r, c, code) {
-  // Kralın üzerine taş spawnlanamaz
   if (isKing(board[r][c])) return;
   board[r][c] = code;
   renderBoard();
@@ -414,6 +429,7 @@ function renderBoard() {
 
   updateEvalBar();
   renderArrows();
+  updateCheckmateBadge(matedKing);
 }
 
 window.addEventListener('mousemove', (e) => {
