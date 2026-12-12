@@ -17,34 +17,49 @@
       <div class="board-wrapper">
         <div id="board" class="board" oncontextmenu="return false;"></div>
         <svg id="arrow-layer" class="arrow-layer" viewBox="0 0 800 800"></svg>
-        <div id="checkmate-badge" class="checkmate-badge" aria-live="polite">Checkmate</div>
       </div>
 
       <aside class="sidebar">
-        <h2>Taş Ekle / Düzenle</h2>
+        <div class="sidebar-header">
+          <h2>Tahta Düzeni</h2>
+          <button id="turn-toggle" class="turn-pill" type="button" title="Hamle sırasını değiştir">
+            <span id="turn-dot" class="turn-dot white"></span>
+            <span id="turn-label">Sıra: Beyaz</span>
+          </button>
+        </div>
 
         <div class="palette-group">
-          <h3>Beyaz Taşlar</h3>
+          <h3>Beyaz</h3>
           <div id="white-palette" class="palette"></div>
         </div>
 
         <div class="palette-group">
-          <h3>Siyah Taşlar</h3>
+          <h3>Siyah</h3>
           <div id="black-palette" class="palette"></div>
         </div>
 
-        <div class="tools">
-          <button id="tool-move" class="btn active" type="button">Taşı / Ye</button>
-          <button id="clear-arrows" class="btn" type="button">Okları Temizle</button>
-          <button id="reset-board" class="btn danger" type="button">Başlangıç Dizilimi</button>
-          <button id="empty-board" class="btn danger" type="button">Tahtayı Boşalt</button>
+        <div class="tool-grid">
+          <button id="tool-move" class="btn active" type="button">Taşı</button>
+          <button id="tool-erase" class="btn" type="button">Sil</button>
+          <button id="tool-mate" class="btn" type="button">Mat İşaretle</button>
+          <button id="flip-board" class="btn" type="button">Tahtayı Çevir</button>
+          <button id="undo-btn" class="btn" type="button" disabled>Geri Al</button>
+          <button id="redo-btn" class="btn" type="button" disabled>İleri Al</button>
+          <button id="clear-arrows" class="btn span-2" type="button">Okları Temizle</button>
         </div>
 
-        <p class="hint">
-          • Taşları sürükle-bırak veya tıkla-oynat ile oynayabilirsin; şah yenmez ve şahın üstüne taş eklenmez.<br />
-          • Sağ panelden taş seçip tahtaya tıklayarak ekleyebilirsin (tekrar tıklayınca seçim kalkar).<br />
-          • <b>Sağ tık sürükleyerek</b> ok çizebilirsin; aynı ok tekrar çekilirse silinir, sol tıkla tüm oklar temizlenir.
-        </p>
+        <div class="fen-box">
+          <input id="fen-input" class="fen-input" type="text" placeholder="FEN yapıştır veya kopyala..." spellcheck="false" />
+          <div class="fen-actions">
+            <button id="fen-load" class="btn" type="button">Yükle</button>
+            <button id="fen-copy" class="btn" type="button">Kopyala</button>
+          </div>
+        </div>
+
+        <div class="danger-row">
+          <button id="reset-board" class="btn danger" type="button">Başlangıç</button>
+          <button id="empty-board" class="btn danger" type="button">Boşalt</button>
+        </div>
       </aside>
     </div>
   </div>
