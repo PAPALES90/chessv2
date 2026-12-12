@@ -19,40 +19,37 @@
         <svg id="arrow-layer" class="arrow-layer" viewBox="0 0 800 800"></svg>
         <div id="checkmate-badge" class="checkmate-badge" aria-live="polite">Checkmate</div>
       </div>
+
+      <aside class="sidebar">
+        <h2>Taş Ekle / Düzenle</h2>
+
+        <div class="palette-group">
+          <h3>Beyaz Taşlar</h3>
+          <div id="white-palette" class="palette"></div>
+        </div>
+
+        <div class="palette-group">
+          <h3>Siyah Taşlar</h3>
+          <div id="black-palette" class="palette"></div>
+        </div>
+
+        <div class="tools">
+          <button id="tool-move" class="btn active" type="button">Taşı / Ye</button>
+          <button id="clear-arrows" class="btn" type="button">Okları Temizle</button>
+          <button id="reset-board" class="btn danger" type="button">Başlangıç Dizilimi</button>
+          <button id="empty-board" class="btn danger" type="button">Tahtayı Boşalt</button>
+        </div>
+
+        <p class="hint">
+          • Taşları sürükle-bırak veya tıkla-oynat ile oynayabilirsin; şah yenmez ve şahın üstüne taş eklenmez.<br />
+          • Sağ panelden taş seçip tahtaya tıklayarak ekleyebilirsin (tekrar tıklayınca seçim kalkar).<br />
+          • <b>Sağ tık sürükleyerek</b> ok çizebilirsin; aynı ok tekrar çekilirse silinir, sol tıkla tüm oklar temizlenir.
+        </p>
+      </aside>
     </div>
-
-    <aside class="sidebar">
-      <h2>Taş Ekle / Düzenle</h2>
-
-      <div class="palette-group">
-        <h3>Beyaz Taşlar</h3>
-        <div id="white-palette" class="palette"></div>
-      </div>
-
-      <div class="palette-group">
-        <h3>Siyah Taşlar</h3>
-        <div id="black-palette" class="palette"></div>
-      </div>
-
-      <div class="tools">
-        <button id="tool-move" class="btn active" type="button">Taşı / Ye</button>
-        <button id="clear-arrows" class="btn" type="button">Okları Temizle</button>
-        <button id="reset-board" class="btn danger" type="button">Başlangıç Dizilimi</button>
-        <button id="empty-board" class="btn danger" type="button">Tahtayı Boşalt</button>
-      </div>
-
-      <p class="hint">
-        • Taşları sürükle-bırak veya tıkla-oynat ile oynayabilirsin; şah yenmez ve şahın üstüne taş eklenmez.<br />
-        • Sağ panelden taş seçip tahtaya tıklayarak ekleyebilirsin (tekrar tıklayınca seçim kalkar).<br />
-        • <b>Sağ tık sürükleyerek</b> ok çizebilirsin; aynı ok tekrar çekilirse silinir, sol tıkla tüm oklar temizlenir.
-      </p>
-    </aside>
   </div>
 
   <div id="floating-piece" class="floating-piece" aria-hidden="true"></div>
   <script src="app.js"></script>
 </body>
 </html>
-```[cite: 12]
-
-Bunu kaydettikten sonra sayfayı `Ctrl + Shift + R` ile yenileyip test edebilirsin. Başka tam dosya istersen söylemen yeterli.
