@@ -31,6 +31,8 @@ body {
   display: flex;
   gap: 12px;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
 }
 
 .eval-bar {
@@ -161,6 +163,35 @@ body {
   z-index: 5;
 }
 
+.checkmate-badge {
+  position: absolute;
+  display: none;
+  z-index: 12;
+  pointer-events: none;
+  background: #f4f4f5;
+  color: #18181b;
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 0.2px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 2px solid #18181b;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
+  transform: translate(-50%, -125%);
+  white-space: nowrap;
+}
+
+.checkmate-badge::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translateX(-50%);
+  border-width: 6px 6px 0 6px;
+  border-style: solid;
+  border-color: #18181b transparent transparent transparent;
+}
+
 .sidebar {
   width: 280px;
   background: #222226;
@@ -263,50 +294,4 @@ body {
   font-size: 12px;
   line-height: 1.45;
   color: #a1a1aa;
-}
-
-
-.square.checkmate,
-.square.light.checkmate,
-.square.dark.checkmate {
-  background: #d33831;
-}
-
-.piece.fallen-king {
-  transform: rotate(-90deg) translateY(3%);
-  transform-origin: center center;
-  filter: drop-shadow(0 4px 5px rgba(0, 0, 0, 0.55));
-}
-
-.floating-piece img.fallen-king {
-  transform: rotate(-90deg) translateY(3%);
-}
-
-.checkmate-badge {
-  position: absolute;
-  display: none;
-  z-index: 12;
-  pointer-events: none;
-  background: #f4f4f5;
-  color: #18181b;
-  font-weight: 800;
-  font-size: 13px;
-  letter-spacing: 0.2px;
-  padding: 4px 10px;
-  border-radius: 6px;
-  border: 2px solid #18181b;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
-  transform: translate(-50%, -125%);
-  white-space: nowrap;
-}
-
-.checkmate-badge::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 100%;
-  transform: translateX(-50%);
-  border-width: 6px 6px 0 6px;
-  border-style: solid;
-  border-color: #18181b transparent transparent transparent;
 }
