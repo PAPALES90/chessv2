@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sandbox Satranç Masası</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <div class="board-area">
+      <div id="eval-bar" class="eval-bar" title="Pozisyon Değerlendirmesi">
+        <div id="eval-fill" class="eval-fill"></div>
+        <span id="eval-score" class="eval-score">0.0</span>
+      </div>
+
+      <div class="board-wrapper">
+        <div id="board" class="board" oncontextmenu="return false;"></div>
+        <svg id="arrow-layer" class="arrow-layer" viewBox="0 0 800 800"></svg>
+      </div>
+    </div>
+
+    <aside class="sidebar">
+      <h2>Taş Ekle / Düzenle</h2>
+
+      <div class="palette-group">
+        <h3>Beyaz Taşlar</h3>
+        <div id="white-palette" class="palette"></div>
+      </div>
+
+      <div class="palette-group">
+        <h3>Siyah Taşlar</h3>
+        <div id="black-palette" class="palette"></div>
+      </div>
+
+      <div class="tools">
+        <button id="tool-move" class="btn active">Taşı / Ye</button>
+        <button id="tool-erase" class="btn">Taş Sil</button>
+        <button id="clear-arrows" class="btn">Okları Temizle</button>
+        <button id="reset-board" class="btn danger">Başlangıç Dizilimi</button>
+        <button id="empty-board" class="btn danger">Tahtayı Boşalt</button>
+      </div>
+
+      <p class="hint">
+        • Her taşı istediğin kareye sürekleyip bırakabilir veya tıklayıp oynayabilirsin (kendi taşını yemek dahil).<br />
+        • Sağ panelden bir taş seçip tahtadaki boş/dolu kareye tıklayarak ekleyebilirsin.<br />
+        • <b>Sağ tık basılı tutup sürükleyerek</b> ok çizebilir, sol tıkla okları temizleyebilirsin.
+      </p>
+    </aside>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
