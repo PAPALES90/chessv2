@@ -6,15 +6,16 @@ const fs = require('fs');
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server);
+const io = new Server(server, {
+  maxHttpBufferSize: 5e6 // Profil fotoğrafları için 5MB limit
+});
 
 const PORT = process.env.PORT || 3000;
 const USERS_FILE = path.join(__dirname, 'users.json');
 
-app.use(express.json());
+app.use(express.json({ limit: '5mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Basit kalıcı kullanıcı veritabanı (İsim - Şifre)
 function readUsers() {
   try {
     if (!fs.existsSync(USERS_FILE)) return {};
@@ -49,9 +50,9 @@ app.post('/api/auth', (req, res) => {
     if (users[key]) {
       return res.json({ ok: false, error: 'Bu isim zaten alınmış.' });
     }
-    users[key] = { username: cleanUser, password: cleanPass };
+    users[key] = { username: cleanUser, password: cleanPass, avatar: null };
     writeUsers(users);
-    return res.json({ ok: true, username: cleanUser });
+    return res.json({ ok: true, username: cleanUser, avatar: null });
   } else {
     if (!users[key]) {
       return res.json({ ok: false, error: 'Böyle bir hesap bulunamadı.' });
@@ -59,19 +60,47 @@ app.post('/api/auth', (req, res) => {
     if (users[key].password !== cleanPass) {
       return res.json({ ok: false, error: 'Şifre hatalı.' });
     }
-    return res.json({ ok: true, username: users[key].username });
+    return res.json({
+      ok: true,
+      username: users[key].username,
+      avatar: users[key].avatar || null
+    });
   }
 });
 
-// Otomatik Eşleşme (Oda kodu olmadan doğrudan eşleşme)
-let waitingPlayer = null; // { socket, username }
-const activeMatches = new Map(); // roomId -> { w: socketId, b: socketId }
+// Profil Fotoğrafı & Şifre Güncelleme Endpoint'i
+app.post('/api/profile', (req, res) => {
+  const { username, avatar, newPassword } = req.body || {};
+  const key = String(username || '').trim().toLowerCase();
+  const users = readUsers();
+
+  if (!users[key]) {
+    return res.json({ ok: false, error: 'Kullanıcı bulunamadı.' });
+  }
+
+  if (avatar !== undefined) {
+    users[key].avatar = avatar;
+  }
+  if (newPassword && String(newPassword).trim().length > 0) {
+    users[key].password = String(newPassword).trim();
+  }
+
+  writeUsers(users);
+  return res.json({
+    ok: true,
+    username: users[key].username,
+    avatar: users[key].avatar || null
+  });
+});
+
+// Otomatik Eşleşme
+let waitingPlayer = null; // { socket, username, avatar }
 
 io.on('connection', (socket) => {
-  socket.on('find-match', ({ username }) => {
+  socket.on('find-match', ({ username, avatar }) => {
     const playerName = username || 'Oyuncu';
+    const playerAvatar = avatar || null;
 
-    // Zaten bekleyen biri varsa (ve kendisi değilse) hemen eşleştir
     if (waitingPlayer && waitingPlayer.socket.id !== socket.id && waitingPlayer.socket.connected) {
       const opponent = waitingPlayer;
       waitingPlayer = null;
@@ -83,25 +112,21 @@ io.on('connection', (socket) => {
       opponent.socket.data.roomId = roomId;
       socket.data.roomId = roomId;
 
-      activeMatches.set(roomId, {
-        w: opponent.socket.id,
-        b: socket.id
-      });
-
       opponent.socket.emit('match-found', {
         roomId,
         color: 'w',
-        opponentName: playerName
+        opponentName: playerName,
+        opponentAvatar: playerAvatar
       });
 
       socket.emit('match-found', {
         roomId,
         color: 'b',
-        opponentName: opponent.username
+        opponentName: opponent.username,
+        opponentAvatar: opponent.avatar
       });
     } else {
-      // Kimse yoksa sıraya al
-      waitingPlayer = { socket, username: playerName };
+      waitingPlayer = { socket, username: playerName, avatar: playerAvatar };
       socket.emit('waiting-opponent');
     }
   });
@@ -119,6 +144,12 @@ io.on('connection', (socket) => {
     socket.to(roomId).emit('state-updated', payload);
   });
 
+  socket.on('send-emote', (emoteText) => {
+    const roomId = socket.data.roomId;
+    if (!roomId) return;
+    socket.to(roomId).emit('receive-emote', emoteText);
+  });
+
   socket.on('disconnect', () => {
     if (waitingPlayer && waitingPlayer.socket.id === socket.id) {
       waitingPlayer = null;
@@ -132,7 +163,6 @@ function leaveCurrentMatch(socket) {
   if (!roomId) return;
   socket.to(roomId).emit('opponent-left');
   socket.leave(roomId);
-  activeMatches.delete(roomId);
   socket.data.roomId = null;
 }
 
