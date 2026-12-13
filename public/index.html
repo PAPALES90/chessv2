@@ -14,9 +14,17 @@
         <span id="eval-score" class="eval-score">0.0</span>
       </div>
 
-      <div class="board-wrapper">
-        <div id="board" class="board" oncontextmenu="return false;"></div>
-        <svg id="arrow-layer" class="arrow-layer" viewBox="0 0 800 800"></svg>
+      <div class="board-frame">
+        <div id="coords-top" class="coords-row coords-top"></div>
+        <div id="coords-left" class="coords-col coords-left"></div>
+
+        <div class="board-wrapper">
+          <div id="board" class="board" oncontextmenu="return false;"></div>
+          <svg id="arrow-layer" class="arrow-layer" viewBox="0 0 800 800"></svg>
+        </div>
+
+        <div id="coords-right" class="coords-col coords-right"></div>
+        <div id="coords-bottom" class="coords-row coords-bottom"></div>
       </div>
 
       <aside class="sidebar">
