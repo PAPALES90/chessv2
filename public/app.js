@@ -34,11 +34,26 @@ const START_FEN_ROWS = [
 ];
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
-const AUTH_STORAGE_KEY = 'sandbox_chess_user_v1';
+const AUTH_STORAGE_KEY = 'sandbox_chess_user_v2';
+const SETTINGS_STORAGE_KEY = 'sandbox_chess_settings_v1';
 
-// Kullanıcı Durumu
+// Varsayılan SVG Avatar
+function makeDefaultAvatar(name) {
+  const letter = (name || '?').trim()[0]?.toUpperCase() || '?';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" fill="#27272f"/><text x="40" y="51" text-anchor="middle" fill="#facc15" font-family="system-ui,sans-serif" font-size="34" font-weight="800">${letter}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+// Kullanıcı & Ayarlar Durumu
 let currentUser = null;
+let currentAvatar = null;
 let authMode = 'login'; // 'login' | 'register'
+
+let userSettings = {
+  theme: 'navy',
+  sound: true,
+  studyArrow: true
+};
 
 // Uygulama Modu: 'offline' | 'online' | 'study'
 let appMode = 'offline';
@@ -64,6 +79,7 @@ const socket = typeof io !== 'undefined' ? io() : null;
 let onlineMatched = false;
 let onlineMyColor = null; // 'w' | 'b'
 let checkmateSequenceActive = false;
+let emoteTimer = null;
 
 // Araştırma (PGN) durum
 let studyFrames = [];
@@ -87,9 +103,195 @@ const coordsBottomEl = document.getElementById('coords-bottom');
 const coordsLeftEl = document.getElementById('coords-left');
 const coordsRightEl = document.getElementById('coords-right');
 
+/* ---------------- SES EFEKTLERİ (WEB AUDIO) ---------------- */
+let audioCtx = null;
+function playChessSound(type = 'move') {
+  if (!userSettings.sound) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+
+    if (type === 'capture') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(190, now);
+      osc.frequency.exponentialRampToValueAtTime(75, now + 0.11);
+      gain.gain.setValueAtTime(0.22, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    } else if (type === 'mate') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(440, now);
+      osc.frequency.setValueAtTime(554.37, now + 0.12);
+      osc.frequency.setValueAtTime(659.25, now + 0.24);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.55);
+    } else {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(260, now);
+      osc.frequency.exponentialRampToValueAtTime(120, now + 0.07);
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.08);
+    }
+  } catch (_) {}
+}
+
+/* ---------------- AYARLAR & TEMA YÖNETİMİ ---------------- */
+function loadSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (raw) {
+      userSettings = { ...userSettings, ...JSON.parse(raw) };
+    }
+  } catch (_) {}
+  applySettingsToUI();
+}
+
+function saveSettings() {
+  localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(userSettings));
+  applySettingsToUI();
+}
+
+function applySettingsToUI() {
+  document.body.dataset.theme = userSettings.theme;
+  document.querySelectorAll('.theme-opt').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.theme === userSettings.theme);
+  });
+  document.getElementById('setting-sound').checked = Boolean(userSettings.sound);
+  document.getElementById('setting-study-arrow').checked = Boolean(userSettings.studyArrow);
+
+  if (appMode === 'study' && studyFrames.length > 0) {
+    applyStudyFrame(studyIndex);
+  }
+}
+
+document.querySelectorAll('.theme-opt').forEach(btn => {
+  btn.addEventListener('click', () => {
+    userSettings.theme = btn.dataset.theme;
+    saveSettings();
+  });
+});
+
+document.getElementById('setting-sound').addEventListener('change', (e) => {
+  userSettings.sound = e.target.checked;
+  saveSettings();
+});
+
+document.getElementById('setting-study-arrow').addEventListener('change', (e) => {
+  userSettings.studyArrow = e.target.checked;
+  saveSettings();
+});
+
+document.getElementById('open-settings-btn').addEventListener('click', () => {
+  document.getElementById('settings-avatar-preview').src = currentAvatar || makeDefaultAvatar(currentUser);
+  document.getElementById('settings-feedback').classList.add('hidden');
+  document.getElementById('settings-overlay').classList.remove('hidden');
+});
+
+document.getElementById('close-settings-btn').addEventListener('click', () => {
+  document.getElementById('settings-overlay').classList.add('hidden');
+});
+
+document.getElementById('settings-overlay').addEventListener('click', (e) => {
+  if (e.target.id === 'settings-overlay') {
+    document.getElementById('settings-overlay').classList.add('hidden');
+  }
+});
+
+// Profil fotoğrafı seçme ve sıkıştırma
+document.getElementById('avatar-file-input').addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 160;
+      canvas.height = 160;
+      const ctx = canvas.getContext('2d');
+
+      const minSide = Math.min(img.width, img.height);
+      const sx = (img.width - minSide) / 2;
+      const sy = (img.height - minSide) / 2;
+      ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, 160, 160);
+
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+      await updateProfileOnServer({ avatar: dataUrl });
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+  e.target.value = '';
+});
+
+document.getElementById('avatar-remove-btn').addEventListener('click', async () => {
+  await updateProfileOnServer({ avatar: null });
+});
+
+document.getElementById('save-pass-btn').addEventListener('click', async () => {
+  const newPassInput = document.getElementById('settings-new-pass');
+  const newPassword = newPassInput.value.trim();
+  if (!newPassword) return;
+  const ok = await updateProfileOnServer({ newPassword });
+  if (ok) newPassInput.value = '';
+});
+
+async function updateProfileOnServer(updates) {
+  if (!currentUser) return false;
+  const fb = document.getElementById('settings-feedback');
+  try {
+    const res = await fetch('/api/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: currentUser, ...updates })
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      fb.textContent = data.error || 'Kaydedilemedi.';
+      fb.className = 'settings-feedback err';
+      return false;
+    }
+    currentAvatar = data.avatar || null;
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({
+      username: currentUser,
+      avatar: currentAvatar
+    }));
+    refreshAvatarDisplays();
+    fb.textContent = 'Ayarlar kaydedildi!';
+    fb.className = 'settings-feedback ok';
+    return true;
+  } catch {
+    fb.textContent = 'Sunucu hatası.';
+    fb.className = 'settings-feedback err';
+    return false;
+  }
+}
+
+function refreshAvatarDisplays() {
+  const src = currentAvatar || makeDefaultAvatar(currentUser);
+  document.getElementById('top-user-avatar').src = src;
+  document.getElementById('settings-avatar-preview').src = src;
+}
+
 /* ---------------- KULLANICI GİRİŞ / KAYIT / ÇIKIŞ ---------------- */
 const authOverlayEl = document.getElementById('auth-overlay');
-const logoutBtnEl = document.getElementById('logout-btn');
+const userTopBarEl = document.getElementById('user-top-bar');
 const loggedUserLabelEl = document.getElementById('logged-user-label');
 const logoutConfirmOverlayEl = document.getElementById('logout-confirm-overlay');
 const authErrorEl = document.getElementById('auth-error');
@@ -100,21 +302,23 @@ function initAuth() {
     if (saved) {
       const parsed = JSON.parse(saved);
       if (parsed && parsed.username) {
-        applyLoggedInUser(parsed.username);
+        applyLoggedInUser(parsed.username, parsed.avatar || null);
         return;
       }
     }
   } catch (_) {}
   authOverlayEl.classList.remove('hidden');
-  logoutBtnEl.classList.add('hidden');
+  userTopBarEl.classList.add('hidden');
 }
 
-function applyLoggedInUser(username) {
+function applyLoggedInUser(username, avatar = null) {
   currentUser = username;
-  localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ username }));
+  currentAvatar = avatar;
+  localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ username, avatar }));
   loggedUserLabelEl.textContent = username;
+  refreshAvatarDisplays();
   authOverlayEl.classList.add('hidden');
-  logoutBtnEl.classList.remove('hidden');
+  userTopBarEl.classList.remove('hidden');
 }
 
 function setAuthTab(mode) {
@@ -153,7 +357,7 @@ async function submitAuth() {
     }
     authErrorEl.classList.add('hidden');
     document.getElementById('auth-password').value = '';
-    applyLoggedInUser(data.username);
+    applyLoggedInUser(data.username, data.avatar || null);
   } catch {
     authErrorEl.textContent = 'Sunucuya bağlanılamadı.';
     authErrorEl.classList.remove('hidden');
@@ -168,7 +372,7 @@ document.getElementById('auth-username').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') submitAuth();
 });
 
-logoutBtnEl.addEventListener('click', () => {
+document.getElementById('logout-btn').addEventListener('click', () => {
   logoutConfirmOverlayEl.classList.remove('hidden');
 });
 
@@ -180,10 +384,11 @@ document.getElementById('logout-yes-btn').addEventListener('click', () => {
   logoutConfirmOverlayEl.classList.add('hidden');
   localStorage.removeItem(AUTH_STORAGE_KEY);
   currentUser = null;
+  currentAvatar = null;
   if (socket) socket.emit('cancel-matchmaking');
   onlineMatched = false;
   switchAppMode('offline');
-  logoutBtnEl.classList.add('hidden');
+  userTopBarEl.classList.add('hidden');
   authOverlayEl.classList.remove('hidden');
 });
 
@@ -231,7 +436,6 @@ function switchAppMode(newAppMode) {
   const prevMode = appMode;
   appMode = newAppMode;
 
-  // Online'dan çıkıyorsak eşleşmeyi iptal et
   if (prevMode === 'online' && newAppMode !== 'online' && socket) {
     socket.emit('cancel-matchmaking');
     onlineMatched = false;
@@ -272,21 +476,27 @@ function switchAppMode(newAppMode) {
     onlineMyColor = null;
     document.getElementById('online-status-text').textContent = 'Oyuncu bekleniyor...';
     document.getElementById('online-role-badge').textContent = 'Bekliyor';
-    document.getElementById('online-opponent-box').classList.add('hidden');
+    document.getElementById('online-opponent-card').classList.add('hidden');
+    document.getElementById('emote-bar').classList.add('hidden');
     renderBoard();
 
     if (socket) {
-      socket.emit('find-match', { username: currentUser || 'Oyuncu' });
+      socket.emit('find-match', {
+        username: currentUser || 'Oyuncu',
+        avatar: currentAvatar || null
+      });
     }
   } else if (appMode === 'study') {
     if (studyFrames.length > 0) {
       applyStudyFrame(studyIndex);
     } else {
       lastMoveHighlight = null;
+      arrows = [];
       renderBoard();
     }
   } else {
     lastMoveHighlight = null;
+    arrows = [];
     renderBoard();
   }
 
@@ -564,6 +774,7 @@ function getMatedSquareSet() {
 function triggerOnlineCheckmateEffect() {
   if (checkmateSequenceActive) return;
   checkmateSequenceActive = true;
+  playChessSound('mate');
 
   const overlay = document.getElementById('checkmate-overlay');
   overlay.classList.add('active');
@@ -574,7 +785,6 @@ function triggerOnlineCheckmateEffect() {
     overlay.setAttribute('aria-hidden', 'true');
     checkmateSequenceActive = false;
 
-    // Tahtayı sıfırla ve Normal (Offline) moda dön
     board = cloneGrid(START_FEN_ROWS);
     turn = 'w';
     arrows = [];
@@ -585,8 +795,8 @@ function triggerOnlineCheckmateEffect() {
   }, 3600);
 }
 
-/* ---------------- EVAL & SINIRSIZ PGN ANALİZ MOTORU ---------------- */
-function evaluateGrid(grid) {
+/* ---------------- GELİŞMİŞ TAKTİKSEL EVAL & PGN ANALİZ MOTORU ---------------- */
+function staticMaterialEval(grid) {
   let score = 0;
   for (let r = 0; r < 8; r++) {
     for (let c = 0; c < 8; c++) {
@@ -596,27 +806,85 @@ function evaluateGrid(grid) {
       const type = code[1];
       let val = PIECE_VALUES[type] || 0;
       const centerDist = Math.abs(3.5 - r) + Math.abs(3.5 - c);
-      val += Math.max(0, (4 - centerDist) * 0.08);
+      val += Math.max(0, (4 - centerDist) * 0.06);
       score += color === 'w' ? val : -val;
     }
   }
   return score;
 }
 
+// Sırası gelen tarafın 1 hamlede yapabileceği en iyi taktiksel hamleyi (taşı boşta yeme / mat) hesaplar
+function tacticalPositionEval(grid, sideToMove) {
+  if (isColorInCheckmate(grid, 'w')) return -99;
+  if (isColorInCheckmate(grid, 'b')) return 99;
+
+  const baseEval = staticMaterialEval(grid);
+  const enemy = sideToMove === 'w' ? 'b' : 'w';
+  let bestAfterReply = baseEval;
+
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const p = grid[r][c];
+      if (!p || p[0] !== sideToMove) continue;
+      const moves = getLegalMovesForSquare(grid, r, c);
+
+      for (const m of moves) {
+        const target = grid[m.r][m.c];
+        const copy = cloneGrid(grid);
+        copy[m.r][m.c] = p;
+        copy[r][c] = null;
+
+        if (isColorInCheckmate(copy, enemy)) {
+          return sideToMove === 'w' ? 99 : -99;
+        }
+
+        // Eğer rakip taş alınıyorsa veya piyon terfi ediyorsa takas değerini hesapla
+        if (target || (p[1] === 'p' && (m.r === 0 || m.r === 7))) {
+          let replyEval = staticMaterialEval(copy);
+          // Rakip geri alabiliyorsa bizim taşımızın değerini geri düş
+          if (isSquareAttacked(copy, m.r, m.c, enemy)) {
+            const ourVal = PIECE_VALUES[p[1]] || 0;
+            replyEval += sideToMove === 'w' ? -ourVal : ourVal;
+          }
+          if (sideToMove === 'w') {
+            if (replyEval > bestAfterReply) bestAfterReply = replyEval;
+          } else {
+            if (replyEval < bestAfterReply) bestAfterReply = replyEval;
+          }
+        }
+      }
+    }
+  }
+
+  return bestAfterReply;
+}
+
 function classifyMove(color, san, prevEval, nextEval, isMate, isSacrifice) {
+  // Beyaz oynadıysa eval artmalı, siyah oynadıysa eval azalmalı.
+  // delta negatifse hamleyi yapan oyuncu avantaj kaybetmiş demektir!
   const delta = color === 'w' ? nextEval - prevEval : prevEval - nextEval;
 
   if (isMate) {
-    return { tag: '#', label: 'Mat!', cls: 'badge-brilliant' };
+    return { tag: '#', label: 'Mat!', cls: 'badge-brilliant', reason: 'Şah mat!' };
   }
-  if (isSacrifice && delta >= -1.8) {
-    return { tag: '!!', label: 'Parlak Feda', cls: 'badge-brilliant' };
+  if (isSacrifice && delta >= -1.2) {
+    return { tag: '!!', label: 'Parlak Hamle', cls: 'badge-brilliant', reason: 'Harika taktiksel feda!' };
   }
-  if (san.includes('!!')) return { tag: '!!', label: 'Parlak Hamle', cls: 'badge-brilliant' };
-  if (san.includes('??') || delta <= -3.2) return { tag: '??', label: 'Büyük Hata (Blunder)', cls: 'badge-blunder' };
-  if (san.includes('?!') || (delta > -2.0 && delta <= -1.1)) return { tag: '?!', label: 'Şüpheli Hamle', cls: 'badge-inacc' };
-  if (san.includes('?') || delta <= -2.0) return { tag: '?', label: 'Hata (Mistake)', cls: 'badge-mistake' };
-  if (san.includes('!') || delta >= 1.2) return { tag: '!', label: 'İyi Hamle', cls: 'badge-good' };
+  if (san.includes('!!')) {
+    return { tag: '!!', label: 'Parlak Hamle', cls: 'badge-brilliant', reason: 'Parlak hamle!' };
+  }
+  if (san.includes('??') || delta <= -2.6) {
+    return { tag: '??', label: 'Büyük Hata (Blunder)', cls: 'badge-blunder', reason: 'Ciddi materyal veya pozisyon kaybı!' };
+  }
+  if (san.includes('?') || (delta > -2.6 && delta <= -1.4)) {
+    return { tag: '?', label: 'Hata (Mistake)', cls: 'badge-mistake', reason: 'Rakibe net avantaj veren hata.' };
+  }
+  if (san.includes('?!') || (delta > -1.4 && delta <= -0.75)) {
+    return { tag: '?!', label: 'Şüpheli Hamle', cls: 'badge-inacc', reason: 'Daha iyi bir hamle vardı.' };
+  }
+  if (san.includes('!') || delta >= 1.1) {
+    return { tag: '!', label: 'İyi Hamle', cls: 'badge-good', reason: 'Güçlü ve doğru hamle.' };
+  }
   return null;
 }
 
@@ -654,7 +922,7 @@ function parseSANMove(grid, color, rawSan) {
 
   const toC = FILES.indexOf(destMatch[1]);
   const toR = 8 - Number(destMatch[2]);
-  const prefix = body.slice(0, -2).replace(/x/g, '');
+  const prefix = body.slice(0, -2).replace('x', '');
 
   let pieceType = 'p';
   let disambig = prefix;
@@ -746,7 +1014,6 @@ function parseAndLoadPGN(pgnText) {
     headers[hm[1]] = hm[2];
   }
 
-  // Tüm başlıkları, saat yorumlarını ({[%clk ...]}), varyasyonları ve NAG ($1) sembollerini temizle
   let moveSection = pgnText
     .replace(/\[[^\]]*\]/g, ' ')
     .replace(/\{[^}]*\}/g, ' ')
@@ -754,8 +1021,6 @@ function parseAndLoadPGN(pgnText) {
     .replace(/\$\d+/g, ' ');
 
   moveSection = stripNestedParens(moveSection);
-
-  // "1.e4" veya "1...e5" gibi bitişik yazılmış numaraları ayır
   moveSection = moveSection.replace(/\b\d+\.(\.\.)?/g, ' ');
 
   const tokens = moveSection
@@ -773,17 +1038,17 @@ function parseAndLoadPGN(pgnText) {
       from: null,
       to: null,
       badge: null,
-      evalScore: evaluateGrid(curGrid)
+      evalScore: tacticalPositionEval(curGrid, 'w')
     }
   ];
 
   for (const token of tokens) {
-    const prevEval = evaluateGrid(curGrid);
+    const prevEval = tacticalPositionEval(curGrid, curTurn);
     const parsed = parseSANMove(curGrid, curTurn, token);
-    if (!parsed) continue; // Tanınmayan ekstra sembol varsa tüm oyunu kesmek yerine atla
+    if (!parsed) continue;
 
     const enemy = curTurn === 'w' ? 'b' : 'w';
-    const nextEval = evaluateGrid(parsed.nextGrid);
+    const nextEval = tacticalPositionEval(parsed.nextGrid, enemy);
     const isMate = isColorInCheckmate(parsed.nextGrid, enemy);
 
     const movedVal = PIECE_VALUES[parsed.movedType] || 0;
@@ -862,7 +1127,13 @@ function applyStudyFrame(idx) {
 
   board = cloneGrid(frame.board);
   turn = frame.turn;
-  arrows = [];
+
+  if (userSettings.studyArrow && frame.from && frame.to) {
+    arrows = [{ from: frame.from, to: frame.to }];
+  } else {
+    arrows = [];
+  }
+
   lastMoveHighlight = frame.from && frame.to
     ? { from: frame.from, to: frame.to, badge: frame.badge }
     : null;
@@ -871,7 +1142,7 @@ function applyStudyFrame(idx) {
   if (studyIndex === 0) {
     commentEl.textContent = 'Başlangıç pozisyonu';
   } else if (frame.badge) {
-    commentEl.innerHTML = `<span class="ply-tag ${frame.badge.cls}">${frame.badge.tag}</span> <span>${frame.san} — ${frame.badge.label}</span>`;
+    commentEl.innerHTML = `<span class="ply-tag ${frame.badge.cls}">${frame.badge.tag}</span> <div><b>${frame.san} — ${frame.badge.label}</b><div style="font-size:11px;color:#a1a1aa;font-weight:400">${frame.badge.reason || ''}</div></div>`;
   } else {
     commentEl.textContent = `${Math.ceil(studyIndex / 2)}. ${frame.color === 'w' ? 'Beyaz' : 'Siyah'}: ${frame.san}`;
   }
@@ -882,10 +1153,10 @@ function applyStudyFrame(idx) {
     if (active) el.scrollIntoView({ block: 'nearest' });
   });
 
-  renderBoard();
+  renderBoard(frame.evalScore);
 }
 
-/* ---------------- ONLINE (SOCKET.IO DOĞRUDAN EŞLEŞME) ---------------- */
+/* ---------------- ONLINE (SOCKET.IO DOĞRUDAN EŞLEŞME + AVATAR + EMOTE) ---------------- */
 function broadcastOnlineState() {
   if (appMode !== 'online' || !socket || !onlineMatched) return;
   socket.emit('sync-state', {
@@ -897,6 +1168,13 @@ function broadcastOnlineState() {
   });
 }
 
+document.querySelectorAll('.emote-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!socket || !onlineMatched) return;
+    socket.emit('send-emote', btn.dataset.emote);
+  });
+});
+
 if (socket) {
   socket.on('waiting-opponent', () => {
     if (appMode !== 'online') return;
@@ -905,7 +1183,7 @@ if (socket) {
     document.getElementById('online-role-badge').textContent = 'Bekliyor';
   });
 
-  socket.on('match-found', ({ color, opponentName }) => {
+  socket.on('match-found', ({ color, opponentName, opponentAvatar }) => {
     if (appMode !== 'online') return;
     onlineMatched = true;
     onlineMyColor = color;
@@ -919,11 +1197,24 @@ if (socket) {
     document.getElementById('online-status-text').textContent = 'Maç başladı!';
     document.getElementById('online-role-badge').textContent = color === 'w' ? 'Beyaz' : 'Siyah';
 
-    const oppBox = document.getElementById('online-opponent-box');
-    oppBox.innerHTML = `Rakip: <b>${opponentName}</b>`;
-    oppBox.classList.remove('hidden');
+    document.getElementById('opponent-avatar-img').src = opponentAvatar || makeDefaultAvatar(opponentName);
+    document.getElementById('opponent-name-text').textContent = opponentName;
+    document.getElementById('online-opponent-card').classList.remove('hidden');
+    document.getElementById('emote-bar').classList.remove('hidden');
 
+    playChessSound('move');
     renderBoard();
+  });
+
+  socket.on('receive-emote', (emoteText) => {
+    if (appMode !== 'online') return;
+    const bubble = document.getElementById('opponent-emote-bubble');
+    bubble.textContent = emoteText;
+    bubble.classList.remove('hidden');
+    clearTimeout(emoteTimer);
+    emoteTimer = setTimeout(() => {
+      bubble.classList.add('hidden');
+    }, 3000);
   });
 
   socket.on('opponent-left', () => {
@@ -931,8 +1222,12 @@ if (socket) {
     onlineMatched = false;
     document.getElementById('online-status-text').textContent = 'Rakip ayrıldı • Oyuncu bekleniyor...';
     document.getElementById('online-role-badge').textContent = 'Bekliyor';
-    document.getElementById('online-opponent-box').classList.add('hidden');
-    socket.emit('find-match', { username: currentUser || 'Oyuncu' });
+    document.getElementById('online-opponent-card').classList.add('hidden');
+    document.getElementById('emote-bar').classList.add('hidden');
+    socket.emit('find-match', {
+      username: currentUser || 'Oyuncu',
+      avatar: currentAvatar || null
+    });
   });
 
   socket.on('state-updated', (payload) => {
@@ -942,6 +1237,7 @@ if (socket) {
     arrows = payload.arrows || [];
     lastMoveHighlight = payload.lastMoveHighlight || null;
     manualMatedSquares = new Set(payload.manualMatedSquares || []);
+    playChessSound('move');
     renderBoard();
   });
 }
@@ -1116,6 +1412,7 @@ function executeMove(from, to) {
 
   if (appMode === 'offline') pushUndoState();
 
+  const wasCapture = Boolean(board[to.r][to.c]);
   const fromKey = sqKey(from.r, from.c);
   const toKey = sqKey(to.r, to.c);
   const wasManuallyMated = manualMatedSquares.has(fromKey);
@@ -1131,6 +1428,7 @@ function executeMove(from, to) {
 
   turn = movingPiece[0] === 'w' ? 'b' : 'w';
   selectedSquare = null;
+  playChessSound(wasCapture ? 'capture' : 'move');
 
   if (appMode === 'online') {
     lastMoveHighlight = { from: { ...from }, to: { ...to } };
@@ -1147,6 +1445,7 @@ function placePieceAt(r, c, code) {
   if (appMode === 'offline') pushUndoState();
   board[r][c] = code;
   manualMatedSquares.delete(sqKey(r, c));
+  playChessSound('move');
   renderBoard();
   if (appMode === 'online') broadcastOnlineState();
 }
@@ -1157,6 +1456,7 @@ function erasePieceAt(r, c) {
   board[r][c] = null;
   manualMatedSquares.delete(sqKey(r, c));
   selectedSquare = null;
+  playChessSound('capture');
   renderBoard();
   if (appMode === 'online') broadcastOnlineState();
 }
@@ -1186,7 +1486,7 @@ function getSquareFromClientXY(clientX, clientY) {
   return fromDisplayCoords(dr, dc);
 }
 
-function renderBoard() {
+function renderBoard(overrideEvalScore = null) {
   boardEl.innerHTML = '';
   renderOuterCoords();
   const matedSet = getMatedSquareSet();
@@ -1240,7 +1540,7 @@ function renderBoard() {
         }
         if (e.button !== 0) return;
 
-        if (arrows.length > 0) {
+        if (appMode !== 'study' && arrows.length > 0) {
           arrows = [];
           renderArrows();
           if (appMode === 'online') broadcastOnlineState();
@@ -1278,11 +1578,10 @@ function renderBoard() {
 
   turnDotEl.className = `turn-dot ${turn === 'w' ? 'white' : 'black'}`;
   turnLabelEl.textContent = turn === 'w' ? 'Sıra: Beyaz' : 'Sıra: Siyah';
-  updateEvalBar();
+  updateEvalBar(overrideEvalScore);
   renderArrows();
   if (fenInputEl) fenInputEl.value = boardToFEN();
 
-  // Online modda checkmate oluştuysa "Helal olsun." sekansını başlat
   if (appMode === 'online' && matedSet.size > 0) {
     triggerOnlineCheckmateEffect();
   }
@@ -1364,10 +1663,16 @@ window.addEventListener('keydown', (e) => {
   const tag = document.activeElement?.tagName;
   const isTyping = tag === 'INPUT' || tag === 'TEXTAREA';
 
-  if (e.key === 'Escape' && modeOverlayEl.classList.contains('open')) {
-    e.preventDefault();
-    toggleModeMenu(false);
-    return;
+  if (e.key === 'Escape') {
+    if (!document.getElementById('settings-overlay').classList.contains('hidden')) {
+      document.getElementById('settings-overlay').classList.add('hidden');
+      return;
+    }
+    if (modeOverlayEl.classList.contains('open')) {
+      e.preventDefault();
+      toggleModeMenu(false);
+      return;
+    }
   }
 
   // Gizli " tuşu
@@ -1467,13 +1772,15 @@ function renderArrows() {
   });
 }
 
-function updateEvalBar() {
-  const score = evaluateGrid(board);
+function updateEvalBar(overrideScore = null) {
+  const score = overrideScore !== null ? overrideScore : staticMaterialEval(board);
   const clamped = Math.max(-15, Math.min(15, score));
   const percent = ((clamped + 15) / 30) * 100;
 
   evalFillEl.style.height = `${percent}%`;
-  const formatted = (score >= 0 ? '+' : '') + score.toFixed(1);
+  const formatted = Math.abs(score) >= 90
+    ? (score > 0 ? '#W' : '#B')
+    : (score >= 0 ? '+' : '') + score.toFixed(1);
   evalScoreEl.textContent = formatted;
   evalScoreEl.style.color = percent > 12 ? '#18181b' : '#f4f4f5';
 }
@@ -1564,6 +1871,7 @@ document.getElementById('nav-prev').addEventListener('click', () => applyStudyFr
 document.getElementById('nav-next').addEventListener('click', () => applyStudyFrame(studyIndex + 1));
 document.getElementById('nav-last').addEventListener('click', () => applyStudyFrame(studyFrames.length - 1));
 
+loadSettings();
 initAuth();
 initPalettes();
 updateHistoryButtons();
