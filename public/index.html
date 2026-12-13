@@ -7,10 +7,79 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <!-- SOL ÜST ÇIKIŞ YAP BUTONU -->
-  <button id="logout-btn" class="logout-top-btn hidden" type="button">
-    <span id="logged-user-label"></span> • Çıkış Yap
-  </button>
+  <!-- SOL ÜST KULLANICI / AYARLAR / ÇIKIŞ ÇUBUĞU -->
+  <div id="user-top-bar" class="user-top-bar hidden">
+    <div class="user-pill">
+      <img id="top-user-avatar" class="avatar-img" src="" alt="" />
+      <span id="logged-user-label"></span>
+    </div>
+    <button id="open-settings-btn" class="top-action-btn" type="button">⚙ Ayarlar</button>
+    <button id="logout-btn" class="top-action-btn danger-hover" type="button">Çıkış Yap</button>
+  </div>
+
+  <!-- AYARLAR PENCERESİ -->
+  <div id="settings-overlay" class="modal-backdrop hidden">
+    <div class="settings-modal">
+      <div class="mode-modal-top">
+        <span class="mode-kicker">AYARLAR</span>
+        <button id="close-settings-btn" class="icon-close" type="button">✕</button>
+      </div>
+
+      <div class="settings-section">
+        <label class="settings-label">Profil Fotoğrafı</label>
+        <div class="avatar-editor">
+          <img id="settings-avatar-preview" class="avatar-preview" src="" alt="Profil" />
+          <div class="avatar-buttons">
+            <label for="avatar-file-input" class="btn primary">Fotoğraf Seç</label>
+            <input id="avatar-file-input" type="file" accept="image/*" class="hidden" />
+            <button id="avatar-remove-btn" class="btn" type="button">Kaldır</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <label class="settings-label">Tahta Teması</label>
+        <div class="theme-grid">
+          <button class="theme-opt active" data-theme="navy" type="button">
+            <span class="swatch" style="background: linear-gradient(135deg, #d8d8d6 50%, #0b1622 50%)"></span>
+            Klasik
+          </button>
+          <button class="theme-opt" data-theme="green" type="button">
+            <span class="swatch" style="background: linear-gradient(135deg, #eeeed2 50%, #769656 50%)"></span>
+            Turnuva
+          </button>
+          <button class="theme-opt" data-theme="wood" type="button">
+            <span class="swatch" style="background: linear-gradient(135deg, #f0d9b5 50%, #b58863 50%)"></span>
+            Ahşap
+          </button>
+          <button class="theme-opt" data-theme="purple" type="button">
+            <span class="swatch" style="background: linear-gradient(135deg, #e5e0f5 50%, #5b4886 50%)"></span>
+            Gece
+          </button>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <label class="toggle-row">
+          <span>Taş & Mat Ses Efektleri</span>
+          <input id="setting-sound" type="checkbox" checked />
+        </label>
+        <label class="toggle-row">
+          <span>Araştırmada Hamle Okunu Göster</span>
+          <input id="setting-study-arrow" type="checkbox" checked />
+        </label>
+      </div>
+
+      <div class="settings-section">
+        <label class="settings-label">Şifre Değiştir (İsteğe Bağlı)</label>
+        <div class="join-row">
+          <input id="settings-new-pass" class="auth-input" type="password" placeholder="Yeni şifre..." />
+          <button id="save-pass-btn" class="btn" type="button">Güncelle</button>
+        </div>
+        <div id="settings-feedback" class="settings-feedback hidden"></div>
+      </div>
+    </div>
+  </div>
 
   <!-- ÇIKIŞ ONAY PENCERESİ -->
   <div id="logout-confirm-overlay" class="modal-backdrop hidden">
@@ -149,7 +218,6 @@
         <div class="sidebar-header">
           <h2 id="sidebar-title">Tahta Düzeni</h2>
           <div class="header-chips">
-            <!-- " butonu buradan gizlendi, sadece klavyedeki " tuşu ile gizlice açılır -->
             <button id="open-mode-menu" class="mode-chip" type="button" title="Menüyü Aç (F)">F</button>
           </div>
         </div>
@@ -175,13 +243,29 @@
           </div>
         </div>
 
-        <!-- ONLINE PANELİ (ODA KODU YOK - DOĞRUDAN EŞLEŞME) -->
+        <!-- ONLINE PANELİ -->
         <div id="panel-online" class="mode-section hidden">
           <div class="online-status-box">
             <span id="online-status-text">Oyuncu bekleniyor...</span>
             <span id="online-role-badge" class="role-badge">Bekliyor</span>
           </div>
-          <div id="online-opponent-box" class="study-players hidden"></div>
+
+          <div id="online-opponent-card" class="opponent-card hidden">
+            <img id="opponent-avatar-img" class="avatar-img lg" src="" alt="" />
+            <div class="opponent-meta">
+              <span class="opponent-label">Rakip</span>
+              <strong id="opponent-name-text">-</strong>
+            </div>
+            <div id="opponent-emote-bubble" class="emote-bubble hidden"></div>
+          </div>
+
+          <div id="emote-bar" class="emote-bar hidden">
+            <button class="emote-btn" data-emote="İyi hamle 👀" type="button">👀</button>
+            <button class="emote-btn" data-emote="Eyvah... 💀" type="button">💀</button>
+            <button class="emote-btn" data-emote="Düşünüyorum 🤔" type="button">🤔</button>
+            <button class="emote-btn" data-emote="GG 🤝" type="button">🤝</button>
+          </div>
+
           <div class="tool-grid">
             <button id="online-flip-btn" class="btn" type="button">Tahtayı Çevir</button>
             <button id="online-clear-arrows" class="btn" type="button">Okları Temizle</button>
