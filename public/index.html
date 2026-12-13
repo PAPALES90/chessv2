@@ -7,6 +7,46 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <!-- SOL ÜST ÇIKIŞ YAP BUTONU -->
+  <button id="logout-btn" class="logout-top-btn hidden" type="button">
+    <span id="logged-user-label"></span> • Çıkış Yap
+  </button>
+
+  <!-- ÇIKIŞ ONAY PENCERESİ -->
+  <div id="logout-confirm-overlay" class="modal-backdrop hidden">
+    <div class="confirm-box">
+      <h3>Çıkış Yap</h3>
+      <p>Hesabından çıkış yapmak istediğine emin misin?</p>
+      <div class="confirm-actions">
+        <button id="logout-yes-btn" class="btn danger" type="button">Evet</button>
+        <button id="logout-no-btn" class="btn" type="button">Hayır</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- İSİM - ŞİFRE GİRİŞ / KAYIT EKRANI -->
+  <div id="auth-overlay" class="auth-overlay">
+    <div class="auth-box">
+      <div class="auth-tabs">
+        <button id="tab-login" class="auth-tab active" type="button">Giriş Yap</button>
+        <button id="tab-register" class="auth-tab" type="button">Kayıt Ol</button>
+      </div>
+      <h2 id="auth-title">Hoş Geldin</h2>
+      <p class="auth-sub">Sadece isim ve şifre girmen yeterli.</p>
+
+      <input id="auth-username" class="auth-input" type="text" placeholder="İsim" autocomplete="username" />
+      <input id="auth-password" class="auth-input" type="password" placeholder="Şifre" autocomplete="current-password" />
+      <div id="auth-error" class="auth-error hidden"></div>
+
+      <button id="auth-submit-btn" class="btn primary full" type="button">Giriş Yap</button>
+    </div>
+  </div>
+
+  <!-- ONLINE CHECKMATE EKRANI -->
+  <div id="checkmate-overlay" class="checkmate-overlay" aria-hidden="true">
+    <div class="checkmate-text">Helal olsun.</div>
+  </div>
+
   <!-- F Tuşu Mod Seçim Menüsü -->
   <div id="mode-overlay" class="mode-overlay" aria-hidden="true">
     <div class="mode-modal">
@@ -34,7 +74,7 @@
               <path d="M98 92h24l-3-24 9-10-18-16-18 16 9 10-3 24z" fill="#e2e8f0" stroke="#0f172a" stroke-width="2"/>
             </svg>
           </div>
-          <div class="mode-card-sub">Oda kur veya kodla bağlan</div>
+          <div class="mode-card-sub">Tıkla ve doğrudan maça bağlan</div>
         </button>
 
         <button class="mode-card active" data-select-mode="offline" type="button">
@@ -109,12 +149,12 @@
         <div class="sidebar-header">
           <h2 id="sidebar-title">Tahta Düzeni</h2>
           <div class="header-chips">
-            <button id="toggle-spawn-btn" class="mode-chip" type="button" title='Taş Spawn Paneli (")'>"</button>
+            <!-- " butonu buradan gizlendi, sadece klavyedeki " tuşu ile gizlice açılır -->
             <button id="open-mode-menu" class="mode-chip" type="button" title="Menüyü Aç (F)">F</button>
           </div>
         </div>
 
-        <!-- " TUŞU İLE AÇILAN ORTAK TAŞ SPAWN & SANDBOX ÇEKMECESİ (OFFLINE + ONLINE) -->
+        <!-- GİZLİ " TUŞU İLE AÇILAN SPAWN ÇEKMECESİ -->
         <div id="spawn-drawer" class="spawn-drawer">
           <div class="spawn-drawer-inner">
             <div class="palette-group">
@@ -135,17 +175,13 @@
           </div>
         </div>
 
-        <!-- ONLINE PANELİ -->
+        <!-- ONLINE PANELİ (ODA KODU YOK - DOĞRUDAN EŞLEŞME) -->
         <div id="panel-online" class="mode-section hidden">
           <div class="online-status-box">
-            <span id="online-status-text">Bağlı değil</span>
-            <span id="online-role-badge" class="role-badge">-</span>
+            <span id="online-status-text">Oyuncu bekleniyor...</span>
+            <span id="online-role-badge" class="role-badge">Bekliyor</span>
           </div>
-          <button id="create-room-btn" class="btn primary full" type="button">Yeni Oda Oluştur</button>
-          <div class="join-row">
-            <input id="room-code-input" class="fen-input" type="text" maxlength="6" placeholder="Oda Kodu" />
-            <button id="join-room-btn" class="btn" type="button">Katıl</button>
-          </div>
+          <div id="online-opponent-box" class="study-players hidden"></div>
           <div class="tool-grid">
             <button id="online-flip-btn" class="btn" type="button">Tahtayı Çevir</button>
             <button id="online-clear-arrows" class="btn" type="button">Okları Temizle</button>
@@ -185,7 +221,7 @@
 
         <!-- ARAŞTIRMA (PGN ANALİZ) PANELİ -->
         <div id="panel-study" class="mode-section hidden">
-          <textarea id="pgn-input" class="pgn-textarea" rows="4" placeholder="Chess.com PGN yapıştır..."></textarea>
+          <textarea id="pgn-input" class="pgn-textarea" rows="5" spellcheck="false" placeholder="Chess.com veya Lichess PGN yapıştır (sınır yok)..."></textarea>
           <div class="fen-actions">
             <button id="pgn-load-btn" class="btn primary" type="button">PGN Yükle</button>
             <button id="study-flip-btn" class="btn" type="button">Tahtayı Çevir</button>
