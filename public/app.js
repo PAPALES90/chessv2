@@ -13,6 +13,15 @@ const PIECE_IMAGES = {
   bp: '/pieces/black_pawn.png'
 };
 
+const SOUND_PATHS = {
+  game_start: '/sounds/game_start.mp3',
+  moving: '/sounds/moving.mp3',
+  castle: '/sounds/castle.mp3',
+  check: '/sounds/check.mp3',
+  checkmate: '/sounds/checkmate.mp3',
+  eating_a_piece: '/sounds/eating_a_piece.mp3'
+};
+
 const PIECE_VALUES = {
   p: 1.0,
   n: 3.0,
@@ -47,7 +56,7 @@ function makeDefaultAvatar(name) {
 // Kullanıcı & Ayarlar Durumu
 let currentUser = null;
 let currentAvatar = null;
-let authMode = 'login'; // 'login' | 'register'
+let authMode = 'login';
 
 let userSettings = {
   theme: 'navy',
@@ -71,13 +80,21 @@ let rightDragStart = null;
 let manualMatedSquares = new Set();
 let lastMoveHighlight = null;
 
+// Rok (Castle) Hakları (Kral ve kalelerin hiç hareket etmediğini takip eder)
+let castlingRights = {
+  wK: true,
+  wQ: true,
+  bK: true,
+  bQ: true
+};
+
 let undoStack = [];
 let redoStack = [];
 
 // Online durum
 const socket = typeof io !== 'undefined' ? io() : null;
 let onlineMatched = false;
-let onlineMyColor = null; // 'w' | 'b'
+let onlineMyColor = null;
 let checkmateSequenceActive = false;
 let emoteTimer = null;
 
@@ -103,50 +120,19 @@ const coordsBottomEl = document.getElementById('coords-bottom');
 const coordsLeftEl = document.getElementById('coords-left');
 const coordsRightEl = document.getElementById('coords-right');
 
-/* ---------------- SES EFEKTLERİ (WEB AUDIO) ---------------- */
-let audioCtx = null;
-function playChessSound(type = 'move') {
+/* ---------------- ÖZEL SES DOSYALARI ---------------- */
+const audioCache = {};
+function playChessSound(name) {
   if (!userSettings.sound) return;
+  const src = SOUND_PATHS[name];
+  if (!src) return;
   try {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-
-    const now = audioCtx.currentTime;
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-
-    if (type === 'capture') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(190, now);
-      osc.frequency.exponentialRampToValueAtTime(75, now + 0.11);
-      gain.gain.setValueAtTime(0.22, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start(now);
-      osc.stop(now + 0.12);
-    } else if (type === 'mate') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(440, now);
-      osc.frequency.setValueAtTime(554.37, now + 0.12);
-      osc.frequency.setValueAtTime(659.25, now + 0.24);
-      gain.gain.setValueAtTime(0.18, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start(now);
-      osc.stop(now + 0.55);
-    } else {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(260, now);
-      osc.frequency.exponentialRampToValueAtTime(120, now + 0.07);
-      gain.gain.setValueAtTime(0.15, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start(now);
-      osc.stop(now + 0.08);
+    if (!audioCache[name]) {
+      audioCache[name] = new Audio(src);
     }
+    const audio = audioCache[name].cloneNode();
+    audio.volume = 0.85;
+    audio.play().catch(() => {});
   } catch (_) {}
 }
 
@@ -212,7 +198,6 @@ document.getElementById('settings-overlay').addEventListener('click', (e) => {
   }
 });
 
-// Profil fotoğrafı seçme ve sıkıştırma
 document.getElementById('avatar-file-input').addEventListener('change', (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
@@ -413,9 +398,41 @@ function fromDisplayCoords(dr, dc) {
   return flipped ? { r: 7 - dr, c: 7 - dc } : { r: dr, c: dc };
 }
 
+function resetCastlingRights() {
+  castlingRights = {
+    wK: board[7]?.[4] === 'wk' && board[7]?.[7] === 'wr',
+    wQ: board[7]?.[4] === 'wk' && board[7]?.[0] === 'wr',
+    bK: board[0]?.[4] === 'bk' && board[0]?.[7] === 'br',
+    bQ: board[0]?.[4] === 'bk' && board[0]?.[0] === 'br'
+  };
+}
+
+function updateCastlingRightsOnMove(from, to, movingPiece) {
+  if (movingPiece === 'wk') {
+    castlingRights.wK = false;
+    castlingRights.wQ = false;
+  } else if (movingPiece === 'bk') {
+    castlingRights.bK = false;
+    castlingRights.bQ = false;
+  }
+
+  if (from.r === 7 && from.c === 7) castlingRights.wK = false;
+  if (from.r === 7 && from.c === 0) castlingRights.wQ = false;
+  if (from.r === 0 && from.c === 7) castlingRights.bK = false;
+  if (from.r === 0 && from.c === 0) castlingRights.bQ = false;
+
+  if (to.r === 7 && to.c === 7) castlingRights.wK = false;
+  if (to.r === 7 && to.c === 0) castlingRights.wQ = false;
+  if (to.r === 0 && to.c === 7) castlingRights.bK = false;
+  if (to.r === 0 && to.c === 0) castlingRights.bQ = false;
+}
+
 /* ---------------- GİZLİ " TUŞU İLE SPAWN MENÜSÜ ---------------- */
 function setSpawnMenuOpen(open) {
-  if (appMode === 'study') open = false;
+  // Araştırma modunda veya Online eşleşme beklenirken spawn menüsü açılamaz
+  if (appMode === 'study' || (appMode === 'online' && !onlineMatched)) {
+    open = false;
+  }
   spawnMenuOpen = open;
   spawnDrawerEl.classList.toggle('open', spawnMenuOpen);
   if (!spawnMenuOpen) {
@@ -423,7 +440,7 @@ function setSpawnMenuOpen(open) {
   }
 }
 
-/* ---------------- F TUŞU MOD MENÜSÜ ---------------- */
+/* ---------------- F TUŞU TAM EKRAN MOD MENÜSÜ ---------------- */
 function toggleModeMenu(forceState) {
   if (checkmateSequenceActive) return;
   const isOpen = modeOverlayEl.classList.contains('open');
@@ -450,7 +467,7 @@ function switchAppMode(newAppMode) {
   document.getElementById('panel-offline').classList.toggle('hidden', appMode !== 'offline');
   document.getElementById('panel-study').classList.toggle('hidden', appMode !== 'study');
 
-  if (appMode === 'study') {
+  if (appMode === 'study' || appMode === 'online') {
     setSpawnMenuOpen(false);
   }
 
@@ -469,6 +486,7 @@ function switchAppMode(newAppMode) {
   if (appMode === 'online') {
     board = cloneGrid(START_FEN_ROWS);
     turn = 'w';
+    resetCastlingRights();
     arrows = [];
     manualMatedSquares.clear();
     lastMoveHighlight = null;
@@ -529,6 +547,7 @@ function snapshotState() {
   return {
     board: cloneGrid(board),
     turn,
+    castlingRights: { ...castlingRights },
     manualMatedSquares: [...manualMatedSquares]
   };
 }
@@ -536,6 +555,7 @@ function snapshotState() {
 function restoreState(snap) {
   board = cloneGrid(snap.board);
   turn = snap.turn;
+  castlingRights = snap.castlingRights ? { ...snap.castlingRights } : { wK: false, wQ: false, bK: false, bQ: false };
   manualMatedSquares = new Set(snap.manualMatedSquares);
   selectedSquare = null;
   updateHistoryButtons();
@@ -566,7 +586,7 @@ function updateHistoryButtons() {
   redoBtn.disabled = redoStack.length === 0;
 }
 
-/* ---------------- SATRANÇ KURALLARI & MAT ---------------- */
+/* ---------------- SATRANÇ KURALLARI, ŞAH & MAT ---------------- */
 function findKing(grid, color) {
   for (let r = 0; r < 8; r++) {
     for (let c = 0; c < 8; c++) {
@@ -634,6 +654,13 @@ function isSquareAttacked(grid, targetR, targetC, byColor) {
   }
 
   return false;
+}
+
+function isColorInCheck(grid, color) {
+  const kingPos = findKing(grid, color);
+  if (!kingPos) return false;
+  const enemy = color === 'w' ? 'b' : 'w';
+  return isSquareAttacked(grid, kingPos.r, kingPos.c, enemy);
 }
 
 function getPseudoLegalMovesForSquare(grid, r, c) {
@@ -774,7 +801,7 @@ function getMatedSquareSet() {
 function triggerOnlineCheckmateEffect() {
   if (checkmateSequenceActive) return;
   checkmateSequenceActive = true;
-  playChessSound('mate');
+  playChessSound('checkmate');
 
   const overlay = document.getElementById('checkmate-overlay');
   overlay.classList.add('active');
@@ -787,6 +814,7 @@ function triggerOnlineCheckmateEffect() {
 
     board = cloneGrid(START_FEN_ROWS);
     turn = 'w';
+    resetCastlingRights();
     arrows = [];
     manualMatedSquares.clear();
     lastMoveHighlight = null;
@@ -813,7 +841,6 @@ function staticMaterialEval(grid) {
   return score;
 }
 
-// Sırası gelen tarafın 1 hamlede yapabileceği en iyi taktiksel hamleyi (taşı boşta yeme / mat) hesaplar
 function tacticalPositionEval(grid, sideToMove) {
   if (isColorInCheckmate(grid, 'w')) return -99;
   if (isColorInCheckmate(grid, 'b')) return 99;
@@ -838,10 +865,8 @@ function tacticalPositionEval(grid, sideToMove) {
           return sideToMove === 'w' ? 99 : -99;
         }
 
-        // Eğer rakip taş alınıyorsa veya piyon terfi ediyorsa takas değerini hesapla
         if (target || (p[1] === 'p' && (m.r === 0 || m.r === 7))) {
           let replyEval = staticMaterialEval(copy);
-          // Rakip geri alabiliyorsa bizim taşımızın değerini geri düş
           if (isSquareAttacked(copy, m.r, m.c, enemy)) {
             const ourVal = PIECE_VALUES[p[1]] || 0;
             replyEval += sideToMove === 'w' ? -ourVal : ourVal;
@@ -860,8 +885,6 @@ function tacticalPositionEval(grid, sideToMove) {
 }
 
 function classifyMove(color, san, prevEval, nextEval, isMate, isSacrifice) {
-  // Beyaz oynadıysa eval artmalı, siyah oynadıysa eval azalmalı.
-  // delta negatifse hamleyi yapan oyuncu avantaj kaybetmiş demektir!
   const delta = color === 'w' ? nextEval - prevEval : prevEval - nextEval;
 
   if (isMate) {
@@ -1157,14 +1180,16 @@ function applyStudyFrame(idx) {
 }
 
 /* ---------------- ONLINE (SOCKET.IO DOĞRUDAN EŞLEŞME + AVATAR + EMOTE) ---------------- */
-function broadcastOnlineState() {
+function broadcastOnlineState(soundType = 'moving') {
   if (appMode !== 'online' || !socket || !onlineMatched) return;
   socket.emit('sync-state', {
     board,
     turn,
+    castlingRights,
     arrows,
     lastMoveHighlight,
-    manualMatedSquares: [...manualMatedSquares]
+    manualMatedSquares: [...manualMatedSquares],
+    soundType
   });
 }
 
@@ -1179,6 +1204,7 @@ if (socket) {
   socket.on('waiting-opponent', () => {
     if (appMode !== 'online') return;
     onlineMatched = false;
+    setSpawnMenuOpen(false);
     document.getElementById('online-status-text').textContent = 'Oyuncu bekleniyor...';
     document.getElementById('online-role-badge').textContent = 'Bekliyor';
   });
@@ -1190,6 +1216,7 @@ if (socket) {
     flipped = color === 'b';
     board = cloneGrid(START_FEN_ROWS);
     turn = 'w';
+    resetCastlingRights();
     arrows = [];
     manualMatedSquares.clear();
     lastMoveHighlight = null;
@@ -1202,7 +1229,7 @@ if (socket) {
     document.getElementById('online-opponent-card').classList.remove('hidden');
     document.getElementById('emote-bar').classList.remove('hidden');
 
-    playChessSound('move');
+    playChessSound('game_start');
     renderBoard();
   });
 
@@ -1220,6 +1247,11 @@ if (socket) {
   socket.on('opponent-left', () => {
     if (appMode !== 'online') return;
     onlineMatched = false;
+    setSpawnMenuOpen(false);
+    selectedSquare = null;
+    dragSource = null;
+    isDraggingPiece = false;
+    hideFloatingPiece();
     document.getElementById('online-status-text').textContent = 'Rakip ayrıldı • Oyuncu bekleniyor...';
     document.getElementById('online-role-badge').textContent = 'Bekliyor';
     document.getElementById('online-opponent-card').classList.add('hidden');
@@ -1234,10 +1266,13 @@ if (socket) {
     if (appMode !== 'online') return;
     board = cloneGrid(payload.board);
     turn = payload.turn;
+    if (payload.castlingRights) castlingRights = { ...payload.castlingRights };
     arrows = payload.arrows || [];
     lastMoveHighlight = payload.lastMoveHighlight || null;
     manualMatedSquares = new Set(payload.manualMatedSquares || []);
-    playChessSound('move');
+    if (payload.soundType) {
+      playChessSound(payload.soundType);
+    }
     renderBoard();
   });
 }
@@ -1248,19 +1283,23 @@ document.getElementById('online-flip-btn').addEventListener('click', () => {
 });
 
 document.getElementById('online-clear-arrows').addEventListener('click', () => {
+  if (!onlineMatched) return;
   arrows = [];
   renderArrows();
-  broadcastOnlineState();
+  broadcastOnlineState(null);
 });
 
 document.getElementById('online-reset-btn').addEventListener('click', () => {
+  if (!onlineMatched) return;
   board = cloneGrid(START_FEN_ROWS);
   turn = 'w';
+  resetCastlingRights();
   arrows = [];
   manualMatedSquares.clear();
   lastMoveHighlight = null;
+  playChessSound('game_start');
   renderBoard();
-  broadcastOnlineState();
+  broadcastOnlineState('game_start');
 });
 
 /* ---------------- FEN & TAHTA ETKİLEŞİMLERİ ---------------- */
@@ -1284,7 +1323,12 @@ function boardToFEN() {
     if (empty > 0) rowStr += empty;
     rows.push(rowStr);
   }
-  return `${rows.join('/')} ${turn} - - 0 1`;
+  let rights = '';
+  if (castlingRights.wK) rights += 'K';
+  if (castlingRights.wQ) rights += 'Q';
+  if (castlingRights.bK) rights += 'k';
+  if (castlingRights.bQ) rights += 'q';
+  return `${rows.join('/')} ${turn} ${rights || '-'} - 0 1`;
 }
 
 function loadFEN(fenText) {
@@ -1316,6 +1360,16 @@ function loadFEN(fenText) {
   pushUndoState();
   board = nextBoard;
   turn = parts[1] === 'b' ? 'b' : 'w';
+  if (parts[2] && parts[2] !== '-') {
+    castlingRights = {
+      wK: parts[2].includes('K'),
+      wQ: parts[2].includes('Q'),
+      bK: parts[2].includes('k'),
+      bQ: parts[2].includes('q')
+    };
+  } else {
+    resetCastlingRights();
+  }
   manualMatedSquares.clear();
   selectedSquare = null;
   arrows = [];
@@ -1335,7 +1389,8 @@ function createPieceImg(code, className, isFallen = false) {
 function initPalettes() {
   const whiteEl = document.getElementById('white-palette');
   const blackEl = document.getElementById('black-palette');
-  ['p', 'n', 'b', 'r', 'q', 'k'].forEach(t => {
+  // Kral ('k') hariç tüm taşlar spawn edilebilir
+  ['p', 'n', 'b', 'r', 'q'].forEach(t => {
     whiteEl.appendChild(createPaletteItem('w' + t));
     blackEl.appendChild(createPaletteItem('b' + t));
   });
@@ -1389,14 +1444,71 @@ function hideFloatingPiece() {
   floatingPieceEl.innerHTML = '';
 }
 
+function canInteractWithBoard() {
+  if (appMode === 'study') return false;
+  if (appMode === 'online' && !onlineMatched) return false;
+  return true;
+}
+
 function canSandboxEditInCurrentMode() {
-  return appMode === 'offline' || appMode === 'online';
+  if (appMode === 'offline') return true;
+  if (appMode === 'online' && onlineMatched) return true;
+  return false;
 }
 
 function canMovePieceInCurrentMode(pieceCode) {
   if (!pieceCode) return false;
-  if (appMode === 'study') return false;
-  return true;
+  return canInteractWithBoard();
+}
+
+// Rok (Castle) kontrolü: Kral ve ilgili kale hareket etmemiş olmalı ve araları boş olmalı
+function tryExecuteCastling(from, to, movingPiece) {
+  if (!isKing(movingPiece)) return null;
+  const color = movingPiece[0];
+  const backRank = color === 'w' ? 7 : 0;
+
+  if (from.r !== backRank || from.c !== 4 || to.r !== backRank) return null;
+
+  // Kısa Rok (Kral g1/g8'e veya doğrudan h1/h8 kalesinin üzerine giderse)
+  const isKingSideTarget = to.c === 6 || (to.c === 7 && board[backRank][7] === `${color}r`);
+  if (isKingSideTarget) {
+    const hasRight = color === 'w' ? castlingRights.wK : castlingRights.bK;
+    if (
+      hasRight &&
+      board[backRank][7] === `${color}r` &&
+      !board[backRank][5] &&
+      !board[backRank][6]
+    ) {
+      return {
+        kingFrom: { r: backRank, c: 4 },
+        kingTo: { r: backRank, c: 6 },
+        rookFrom: { r: backRank, c: 7 },
+        rookTo: { r: backRank, c: 5 }
+      };
+    }
+  }
+
+  // Uzun Rok (Kral c1/c8'e veya doğrudan a1/a8 kalesinin üzerine giderse)
+  const isQueenSideTarget = to.c === 2 || (to.c === 0 && board[backRank][0] === `${color}r`);
+  if (isQueenSideTarget) {
+    const hasRight = color === 'w' ? castlingRights.wQ : castlingRights.bQ;
+    if (
+      hasRight &&
+      board[backRank][0] === `${color}r` &&
+      !board[backRank][1] &&
+      !board[backRank][2] &&
+      !board[backRank][3]
+    ) {
+      return {
+        kingFrom: { r: backRank, c: 4 },
+        kingTo: { r: backRank, c: 2 },
+        rookFrom: { r: backRank, c: 0 },
+        rookTo: { r: backRank, c: 3 }
+      };
+    }
+  }
+
+  return null;
 }
 
 function executeMove(from, to) {
@@ -1404,6 +1516,48 @@ function executeMove(from, to) {
   const movingPiece = board[from.r][from.c];
   if (!canMovePieceInCurrentMode(movingPiece)) return;
 
+  // Önce rok kontrolü yap
+  const castleInfo = tryExecuteCastling(from, to, movingPiece);
+  if (castleInfo) {
+    if (appMode === 'offline') pushUndoState();
+
+    const fromKey = sqKey(castleInfo.kingFrom.r, castleInfo.kingFrom.c);
+    const toKey = sqKey(castleInfo.kingTo.r, castleInfo.kingTo.c);
+    const wasManuallyMated = manualMatedSquares.has(fromKey);
+
+    board[castleInfo.kingTo.r][castleInfo.kingTo.c] = movingPiece;
+    board[castleInfo.kingFrom.r][castleInfo.kingFrom.c] = null;
+    board[castleInfo.rookTo.r][castleInfo.rookTo.c] = `${movingPiece[0]}r`;
+    board[castleInfo.rookFrom.r][castleInfo.rookFrom.c] = null;
+
+    manualMatedSquares.delete(fromKey);
+    if (wasManuallyMated) manualMatedSquares.add(toKey);
+
+    updateCastlingRightsOnMove(castleInfo.kingFrom, castleInfo.kingTo, movingPiece);
+
+    const enemyColor = movingPiece[0] === 'w' ? 'b' : 'w';
+    turn = enemyColor;
+    selectedSquare = null;
+
+    const soundToPlay = isColorInCheckmate(board, enemyColor)
+      ? 'checkmate'
+      : isColorInCheck(board, enemyColor)
+      ? 'check'
+      : 'castle';
+
+    playChessSound(soundToPlay);
+
+    if (appMode === 'online') {
+      lastMoveHighlight = { from: { ...castleInfo.kingFrom }, to: { ...castleInfo.kingTo } };
+      renderBoard();
+      broadcastOnlineState(soundToPlay);
+    } else {
+      renderBoard();
+    }
+    return;
+  }
+
+  // Rakip kralın üstüne normal hamle yapılamaz
   if (isKing(board[to.r][to.c])) {
     selectedSquare = null;
     renderBoard();
@@ -1426,14 +1580,26 @@ function executeMove(from, to) {
     manualMatedSquares.add(toKey);
   }
 
-  turn = movingPiece[0] === 'w' ? 'b' : 'w';
+  updateCastlingRightsOnMove(from, to, movingPiece);
+
+  const enemyColor = movingPiece[0] === 'w' ? 'b' : 'w';
+  turn = enemyColor;
   selectedSquare = null;
-  playChessSound(wasCapture ? 'capture' : 'move');
+
+  const soundToPlay = isColorInCheckmate(board, enemyColor)
+    ? 'checkmate'
+    : isColorInCheck(board, enemyColor)
+    ? 'check'
+    : wasCapture
+    ? 'eating_a_piece'
+    : 'moving';
+
+  playChessSound(soundToPlay);
 
   if (appMode === 'online') {
     lastMoveHighlight = { from: { ...from }, to: { ...to } };
     renderBoard();
-    broadcastOnlineState();
+    broadcastOnlineState(soundToPlay);
   } else {
     renderBoard();
   }
@@ -1441,34 +1607,41 @@ function executeMove(from, to) {
 
 function placePieceAt(r, c, code) {
   if (!canSandboxEditInCurrentMode()) return;
-  if (isKing(board[r][c]) || board[r][c] === code) return;
+  // Başka kral eklenemez ve mevcut kral silinemez/değiştirilemez
+  if (isKing(code) || isKing(board[r][c]) || board[r][c] === code) return;
   if (appMode === 'offline') pushUndoState();
   board[r][c] = code;
   manualMatedSquares.delete(sqKey(r, c));
-  playChessSound('move');
+  playChessSound('moving');
   renderBoard();
-  if (appMode === 'online') broadcastOnlineState();
+  if (appMode === 'online') broadcastOnlineState('moving');
 }
 
 function erasePieceAt(r, c) {
   if (!canSandboxEditInCurrentMode() || !board[r][c]) return;
+  // Krallar tahtadan silinemez
+  if (isKing(board[r][c])) return;
   if (appMode === 'offline') pushUndoState();
   board[r][c] = null;
   manualMatedSquares.delete(sqKey(r, c));
   selectedSquare = null;
-  playChessSound('capture');
+  playChessSound('eating_a_piece');
   renderBoard();
-  if (appMode === 'online') broadcastOnlineState();
+  if (appMode === 'online') broadcastOnlineState('eating_a_piece');
 }
 
 function toggleManualMate(r, c) {
   if (!canSandboxEditInCurrentMode() || !isKing(board[r][c])) return;
   if (appMode === 'offline') pushUndoState();
   const key = sqKey(r, c);
-  if (manualMatedSquares.has(key)) manualMatedSquares.delete(key);
-  else manualMatedSquares.add(key);
+  if (manualMatedSquares.has(key)) {
+    manualMatedSquares.delete(key);
+  } else {
+    manualMatedSquares.add(key);
+    playChessSound('checkmate');
+  }
   renderBoard();
-  if (appMode === 'online') broadcastOnlineState();
+  if (appMode === 'online') broadcastOnlineState('checkmate');
 }
 
 function getSquareFromClientXY(clientX, clientY) {
@@ -1490,6 +1663,7 @@ function renderBoard(overrideEvalScore = null) {
   boardEl.innerHTML = '';
   renderOuterCoords();
   const matedSet = getMatedSquareSet();
+  const locked = !canInteractWithBoard() && appMode === 'online';
 
   for (let dr = 0; dr < 8; dr++) {
     for (let dc = 0; dc < 8; dc++) {
@@ -1507,6 +1681,7 @@ function renderBoard(overrideEvalScore = null) {
       sq.className = `square ${isLight ? 'light' : 'dark'}${isLastMove ? ' last-move' : ''}${
         isMatedSquare ? ' checkmate' : ''
       }`;
+      sq.style.cursor = locked ? 'not-allowed' : 'pointer';
       sq.dataset.r = r;
       sq.dataset.c = c;
 
@@ -1534,6 +1709,8 @@ function renderBoard(overrideEvalScore = null) {
       }
 
       sq.addEventListener('mousedown', (e) => {
+        if (locked) return;
+
         if (e.button === 2) {
           rightDragStart = { r, c };
           return;
@@ -1543,7 +1720,7 @@ function renderBoard(overrideEvalScore = null) {
         if (appMode !== 'study' && arrows.length > 0) {
           arrows = [];
           renderArrows();
-          if (appMode === 'online') broadcastOnlineState();
+          if (appMode === 'online') broadcastOnlineState(null);
         }
 
         if (canSandboxEditInCurrentMode()) {
@@ -1582,13 +1759,13 @@ function renderBoard(overrideEvalScore = null) {
   renderArrows();
   if (fenInputEl) fenInputEl.value = boardToFEN();
 
-  if (appMode === 'online' && matedSet.size > 0) {
+  if (appMode === 'online' && onlineMatched && matedSet.size > 0) {
     triggerOnlineCheckmateEffect();
   }
 }
 
 window.addEventListener('mousemove', (e) => {
-  if (!dragSource || toolMode !== 'move') return;
+  if (!dragSource || toolMode !== 'move' || !canInteractWithBoard()) return;
   const pieceCode = board[dragSource.r][dragSource.c];
   if (!pieceCode) return;
 
@@ -1604,19 +1781,21 @@ window.addEventListener('mousemove', (e) => {
 
 window.addEventListener('mouseup', (e) => {
   if (e.button === 2 && rightDragStart) {
-    const target = getSquareFromClientXY(e.clientX, e.clientY);
-    if (target && (rightDragStart.r !== target.r || rightDragStart.c !== target.c)) {
-      const existingIndex = arrows.findIndex(
-        a =>
-          a.from.r === rightDragStart.r &&
-          a.from.c === rightDragStart.c &&
-          a.to.r === target.r &&
-          a.to.c === target.c
-      );
-      if (existingIndex >= 0) arrows.splice(existingIndex, 1);
-      else arrows.push({ from: { ...rightDragStart }, to: target });
-      renderArrows();
-      if (appMode === 'online') broadcastOnlineState();
+    if (canInteractWithBoard() || appMode === 'study') {
+      const target = getSquareFromClientXY(e.clientX, e.clientY);
+      if (target && (rightDragStart.r !== target.r || rightDragStart.c !== target.c)) {
+        const existingIndex = arrows.findIndex(
+          a =>
+            a.from.r === rightDragStart.r &&
+            a.from.c === rightDragStart.c &&
+            a.to.r === target.r &&
+            a.to.c === target.c
+        );
+        if (existingIndex >= 0) arrows.splice(existingIndex, 1);
+        else arrows.push({ from: { ...rightDragStart }, to: target });
+        renderArrows();
+        if (appMode === 'online') broadcastOnlineState(null);
+      }
     }
     rightDragStart = null;
     return;
@@ -1630,6 +1809,11 @@ window.addEventListener('mouseup', (e) => {
     dragSource = null;
     isDraggingPiece = false;
     hideFloatingPiece();
+
+    if (!canInteractWithBoard()) {
+      renderBoard();
+      return;
+    }
 
     if (target) {
       if (wasDragging) {
@@ -1675,10 +1859,10 @@ window.addEventListener('keydown', (e) => {
     }
   }
 
-  // Gizli " tuşu
+  // Gizli " tuşu (Online beklenirken ve Araştırma modunda çalışmaz)
   if (!isTyping && (e.key === '"' || e.key === 'é' || e.code === 'Backquote')) {
     e.preventDefault();
-    if (appMode !== 'study') {
+    if (canSandboxEditInCurrentMode()) {
       setSpawnMenuOpen(!spawnMenuOpen);
     }
     return;
@@ -1713,6 +1897,7 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+/* ---------------- DÜZ & AT (L-ŞEKLİ) OK ÇİZİM MOTORU ---------------- */
 function renderArrows() {
   arrowLayerEl.innerHTML = '';
 
@@ -1725,6 +1910,61 @@ function renderArrows() {
     const x2 = toDisp.dc * 100 + 50;
     const y2 = toDisp.dr * 100 + 50;
 
+    const dCol = Math.abs(toDisp.dc - fromDisp.dc);
+    const dRow = Math.abs(toDisp.dr - fromDisp.dr);
+    const isKnightMove = (dCol === 1 && dRow === 2) || (dCol === 2 && dRow === 1);
+
+    const fill = 'rgba(234, 179, 8, 0.88)';
+    const stroke = 'rgba(180, 120, 0, 0.9)';
+
+    if (isKnightMove) {
+      // 90 derece kıvrımlı L oku (önce 2 kare olan eksen boyunca ilerler, sonra 1 kare döner)
+      let cornerX, cornerY;
+      if (dRow === 2) {
+        cornerX = x1;
+        cornerY = y2;
+      } else {
+        cornerX = x2;
+        cornerY = y1;
+      }
+
+      const ux2 = Math.sign(x2 - cornerX);
+      const uy2 = Math.sign(y2 - cornerY);
+      const headLen = 36;
+      const headHalf = 26;
+      const shaftWidth = 22;
+
+      const tipX = x2 - ux2 * 6;
+      const tipY = y2 - uy2 * 6;
+      const neckX = tipX - ux2 * headLen;
+      const neckY = tipY - uy2 * headLen;
+
+      // L gövdesi (kalın yuvarlak köşeli yol)
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', `M ${x1} ${y1} L ${cornerX} ${cornerY} L ${neckX} ${neckY}`);
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', fill);
+      path.setAttribute('stroke-width', String(shaftWidth));
+      path.setAttribute('stroke-linejoin', 'miter');
+      path.setAttribute('stroke-linecap', 'butt');
+      arrowLayerEl.appendChild(path);
+
+      // Ok ucu üçgeni
+      const px = -uy2;
+      const py = ux2;
+      const h1x = neckX + px * headHalf;
+      const h1y = neckY + py * headHalf;
+      const h2x = neckX - px * headHalf;
+      const h2y = neckY - py * headHalf;
+
+      const head = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+      head.setAttribute('points', `${h1x},${h1y} ${tipX},${tipY} ${h2x},${h2y}`);
+      head.setAttribute('fill', fill);
+      arrowLayerEl.appendChild(head);
+      return;
+    }
+
+    // Düz / Çapraz Oklar
     const dx = x2 - x1;
     const dy = y2 - y1;
     const len = Math.hypot(dx, dy);
@@ -1763,8 +2003,8 @@ function renderArrows() {
       'points',
       `${p1x},${p1y} ${p2x},${p2y} ${p3x},${p3y} ${p4x},${p4y} ${p5x},${p5y} ${p6x},${p6y} ${p7x},${p7y}`
     );
-    polygon.setAttribute('fill', 'rgba(234, 179, 8, 0.88)');
-    polygon.setAttribute('stroke', 'rgba(180, 120, 0, 0.9)');
+    polygon.setAttribute('fill', fill);
+    polygon.setAttribute('stroke', stroke);
     polygon.setAttribute('stroke-width', '2');
     polygon.setAttribute('stroke-linejoin', 'round');
 
@@ -1833,17 +2073,23 @@ document.getElementById('reset-board').addEventListener('click', () => {
   pushUndoState();
   board = cloneGrid(START_FEN_ROWS);
   turn = 'w';
+  resetCastlingRights();
   manualMatedSquares.clear();
   selectedSquare = null;
   arrows = [];
   setToolMode('move');
+  playChessSound('game_start');
   renderBoard();
 });
 
 document.getElementById('empty-board').addEventListener('click', () => {
   pushUndoState();
-  board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  // Krallar yerinde kalır, diğer tüm taşlar temizlenir
+  board = Array.from({ length: 8 }, (_, r) =>
+    Array.from({ length: 8 }, (__, c) => (isKing(board[r][c]) ? board[r][c] : null))
+  );
   turn = 'w';
+  resetCastlingRights();
   manualMatedSquares.clear();
   selectedSquare = null;
   arrows = [];
