@@ -60,6 +60,10 @@ const turnLabelEl = document.getElementById('turn-label');
 const fenInputEl = document.getElementById('fen-input');
 const undoBtn = document.getElementById('undo-btn');
 const redoBtn = document.getElementById('redo-btn');
+const coordsTopEl = document.getElementById('coords-top');
+const coordsBottomEl = document.getElementById('coords-bottom');
+const coordsLeftEl = document.getElementById('coords-left');
+const coordsRightEl = document.getElementById('coords-right');
 
 function cloneGrid(grid) {
   return grid.map(row => [...row]);
@@ -79,6 +83,18 @@ function toDisplayCoords(r, c) {
 
 function fromDisplayCoords(dr, dc) {
   return flipped ? { r: 7 - dr, c: 7 - dc } : { r: dr, c: dc };
+}
+
+function renderOuterCoords() {
+  const fileOrder = flipped ? [...FILES].reverse() : FILES;
+  const rankOrder = flipped
+    ? ['1', '2', '3', '4', '5', '6', '7', '8']
+    : ['8', '7', '6', '5', '4', '3', '2', '1'];
+
+  coordsTopEl.innerHTML = fileOrder.map(f => `<span>${f}</span>`).join('');
+  coordsBottomEl.innerHTML = fileOrder.map(f => `<span>${f}</span>`).join('');
+  coordsLeftEl.innerHTML = rankOrder.map(r => `<span>${r}</span>`).join('');
+  coordsRightEl.innerHTML = rankOrder.map(r => `<span>${r}</span>`).join('');
 }
 
 function snapshotState() {
@@ -542,6 +558,7 @@ function updateTurnUI() {
 
 function renderBoard() {
   boardEl.innerHTML = '';
+  renderOuterCoords();
   const matedSet = getMatedSquareSet();
 
   for (let dr = 0; dr < 8; dr++) {
@@ -555,20 +572,6 @@ function renderBoard() {
       sq.className = `square ${isLight ? 'light' : 'dark'}${isMatedSquare ? ' checkmate' : ''}`;
       sq.dataset.r = r;
       sq.dataset.c = c;
-
-      if (dc === 0) {
-        const rankEl = document.createElement('span');
-        rankEl.className = 'coord coord-rank';
-        rankEl.textContent = String(8 - r);
-        sq.appendChild(rankEl);
-      }
-
-      if (dr === 7) {
-        const fileEl = document.createElement('span');
-        fileEl.className = 'coord coord-file';
-        fileEl.textContent = FILES[c];
-        sq.appendChild(fileEl);
-      }
 
       const isHiddenByDrag =
         isDraggingPiece && dragSource && dragSource.r === r && dragSource.c === c;
