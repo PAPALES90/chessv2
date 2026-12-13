@@ -34,6 +34,11 @@ const START_FEN_ROWS = [
 ];
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+const AUTH_STORAGE_KEY = 'sandbox_chess_user_v1';
+
+// Kullanıcı Durumu
+let currentUser = null;
+let authMode = 'login'; // 'login' | 'register'
 
 // Uygulama Modu: 'offline' | 'online' | 'study'
 let appMode = 'offline';
@@ -49,15 +54,16 @@ let isDraggingPiece = false;
 let arrows = [];
 let rightDragStart = null;
 let manualMatedSquares = new Set();
-let lastMoveHighlight = null; // { from: {r,c}, to: {r,c}, badge?: {...} }
+let lastMoveHighlight = null;
 
 let undoStack = [];
 let redoStack = [];
 
 // Online durum
 const socket = typeof io !== 'undefined' ? io() : null;
-let onlineRoomCode = null;
-let onlineMyColor = null; // 'w' | 'b' | 'spectator'
+let onlineMatched = false;
+let onlineMyColor = null; // 'w' | 'b'
+let checkmateSequenceActive = false;
 
 // Araştırma (PGN) durum
 let studyFrames = [];
@@ -66,7 +72,6 @@ let studyIndex = 0;
 // DOM Referansları
 const modeOverlayEl = document.getElementById('mode-overlay');
 const spawnDrawerEl = document.getElementById('spawn-drawer');
-const toggleSpawnBtn = document.getElementById('toggle-spawn-btn');
 const boardEl = document.getElementById('board');
 const arrowLayerEl = document.getElementById('arrow-layer');
 const evalFillEl = document.getElementById('eval-fill');
@@ -82,6 +87,107 @@ const coordsBottomEl = document.getElementById('coords-bottom');
 const coordsLeftEl = document.getElementById('coords-left');
 const coordsRightEl = document.getElementById('coords-right');
 
+/* ---------------- KULLANICI GİRİŞ / KAYIT / ÇIKIŞ ---------------- */
+const authOverlayEl = document.getElementById('auth-overlay');
+const logoutBtnEl = document.getElementById('logout-btn');
+const loggedUserLabelEl = document.getElementById('logged-user-label');
+const logoutConfirmOverlayEl = document.getElementById('logout-confirm-overlay');
+const authErrorEl = document.getElementById('auth-error');
+
+function initAuth() {
+  try {
+    const saved = localStorage.getItem(AUTH_STORAGE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (parsed && parsed.username) {
+        applyLoggedInUser(parsed.username);
+        return;
+      }
+    }
+  } catch (_) {}
+  authOverlayEl.classList.remove('hidden');
+  logoutBtnEl.classList.add('hidden');
+}
+
+function applyLoggedInUser(username) {
+  currentUser = username;
+  localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ username }));
+  loggedUserLabelEl.textContent = username;
+  authOverlayEl.classList.add('hidden');
+  logoutBtnEl.classList.remove('hidden');
+}
+
+function setAuthTab(mode) {
+  authMode = mode;
+  document.getElementById('tab-login').classList.toggle('active', mode === 'login');
+  document.getElementById('tab-register').classList.toggle('active', mode === 'register');
+  document.getElementById('auth-title').textContent = mode === 'login' ? 'Hoş Geldin' : 'Hesap Oluştur';
+  document.getElementById('auth-submit-btn').textContent = mode === 'login' ? 'Giriş Yap' : 'Kayıt Ol';
+  authErrorEl.classList.add('hidden');
+}
+
+document.getElementById('tab-login').addEventListener('click', () => setAuthTab('login'));
+document.getElementById('tab-register').addEventListener('click', () => setAuthTab('register'));
+
+async function submitAuth() {
+  const username = document.getElementById('auth-username').value.trim();
+  const password = document.getElementById('auth-password').value.trim();
+
+  if (!username || !password) {
+    authErrorEl.textContent = 'İsim ve şifre girmelisin.';
+    authErrorEl.classList.remove('hidden');
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password, mode: authMode })
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      authErrorEl.textContent = data.error || 'İşlem başarısız.';
+      authErrorEl.classList.remove('hidden');
+      return;
+    }
+    authErrorEl.classList.add('hidden');
+    document.getElementById('auth-password').value = '';
+    applyLoggedInUser(data.username);
+  } catch {
+    authErrorEl.textContent = 'Sunucuya bağlanılamadı.';
+    authErrorEl.classList.remove('hidden');
+  }
+}
+
+document.getElementById('auth-submit-btn').addEventListener('click', submitAuth);
+document.getElementById('auth-password').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') submitAuth();
+});
+document.getElementById('auth-username').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') submitAuth();
+});
+
+logoutBtnEl.addEventListener('click', () => {
+  logoutConfirmOverlayEl.classList.remove('hidden');
+});
+
+document.getElementById('logout-no-btn').addEventListener('click', () => {
+  logoutConfirmOverlayEl.classList.add('hidden');
+});
+
+document.getElementById('logout-yes-btn').addEventListener('click', () => {
+  logoutConfirmOverlayEl.classList.add('hidden');
+  localStorage.removeItem(AUTH_STORAGE_KEY);
+  currentUser = null;
+  if (socket) socket.emit('cancel-matchmaking');
+  onlineMatched = false;
+  switchAppMode('offline');
+  logoutBtnEl.classList.add('hidden');
+  authOverlayEl.classList.remove('hidden');
+});
+
+/* ---------------- YARDIMCI FONKSİYONLAR ---------------- */
 function cloneGrid(grid) {
   return grid.map(row => [...row]);
 }
@@ -102,24 +208,19 @@ function fromDisplayCoords(dr, dc) {
   return flipped ? { r: 7 - dr, c: 7 - dc } : { r: dr, c: dc };
 }
 
-/* ---------------- " TUŞU İLE SPAWN MENÜSÜ ---------------- */
+/* ---------------- GİZLİ " TUŞU İLE SPAWN MENÜSÜ ---------------- */
 function setSpawnMenuOpen(open) {
   if (appMode === 'study') open = false;
   spawnMenuOpen = open;
   spawnDrawerEl.classList.toggle('open', spawnMenuOpen);
-  toggleSpawnBtn.classList.toggle('active', spawnMenuOpen);
   if (!spawnMenuOpen) {
     setToolMode('move');
   }
 }
 
-toggleSpawnBtn.addEventListener('click', () => {
-  if (appMode === 'study') return;
-  setSpawnMenuOpen(!spawnMenuOpen);
-});
-
 /* ---------------- F TUŞU MOD MENÜSÜ ---------------- */
 function toggleModeMenu(forceState) {
+  if (checkmateSequenceActive) return;
   const isOpen = modeOverlayEl.classList.contains('open');
   const next = typeof forceState === 'boolean' ? forceState : !isOpen;
   modeOverlayEl.classList.toggle('open', next);
@@ -127,7 +228,16 @@ function toggleModeMenu(forceState) {
 }
 
 function switchAppMode(newAppMode) {
+  const prevMode = appMode;
   appMode = newAppMode;
+
+  // Online'dan çıkıyorsak eşleşmeyi iptal et
+  if (prevMode === 'online' && newAppMode !== 'online' && socket) {
+    socket.emit('cancel-matchmaking');
+    onlineMatched = false;
+    onlineMyColor = null;
+  }
+
   document.querySelectorAll('.mode-card').forEach(card => {
     card.classList.toggle('active', card.dataset.selectMode === appMode);
   });
@@ -135,7 +245,6 @@ function switchAppMode(newAppMode) {
   document.getElementById('panel-online').classList.toggle('hidden', appMode !== 'online');
   document.getElementById('panel-offline').classList.toggle('hidden', appMode !== 'offline');
   document.getElementById('panel-study').classList.toggle('hidden', appMode !== 'study');
-  toggleSpawnBtn.classList.toggle('hidden', appMode === 'study');
 
   if (appMode === 'study') {
     setSpawnMenuOpen(false);
@@ -153,7 +262,23 @@ function switchAppMode(newAppMode) {
   isDraggingPiece = false;
   hideFloatingPiece();
 
-  if (appMode === 'study') {
+  if (appMode === 'online') {
+    board = cloneGrid(START_FEN_ROWS);
+    turn = 'w';
+    arrows = [];
+    manualMatedSquares.clear();
+    lastMoveHighlight = null;
+    onlineMatched = false;
+    onlineMyColor = null;
+    document.getElementById('online-status-text').textContent = 'Oyuncu bekleniyor...';
+    document.getElementById('online-role-badge').textContent = 'Bekliyor';
+    document.getElementById('online-opponent-box').classList.add('hidden');
+    renderBoard();
+
+    if (socket) {
+      socket.emit('find-match', { username: currentUser || 'Oyuncu' });
+    }
+  } else if (appMode === 'study') {
     if (studyFrames.length > 0) {
       applyStudyFrame(studyIndex);
     } else {
@@ -435,7 +560,32 @@ function getMatedSquareSet() {
   return mated;
 }
 
-/* ---------------- EVAL & PGN ANALİZ MOTORU ---------------- */
+/* ---------------- ONLINE CHECKMATE EFEKTİ ("Helal olsun.") ---------------- */
+function triggerOnlineCheckmateEffect() {
+  if (checkmateSequenceActive) return;
+  checkmateSequenceActive = true;
+
+  const overlay = document.getElementById('checkmate-overlay');
+  overlay.classList.add('active');
+  overlay.setAttribute('aria-hidden', 'false');
+
+  setTimeout(() => {
+    overlay.classList.remove('active');
+    overlay.setAttribute('aria-hidden', 'true');
+    checkmateSequenceActive = false;
+
+    // Tahtayı sıfırla ve Normal (Offline) moda dön
+    board = cloneGrid(START_FEN_ROWS);
+    turn = 'w';
+    arrows = [];
+    manualMatedSquares.clear();
+    lastMoveHighlight = null;
+    flipped = false;
+    switchAppMode('offline');
+  }, 3600);
+}
+
+/* ---------------- EVAL & SINIRSIZ PGN ANALİZ MOTORU ---------------- */
 function evaluateGrid(grid) {
   let score = 0;
   for (let r = 0; r < 8; r++) {
@@ -504,7 +654,7 @@ function parseSANMove(grid, color, rawSan) {
 
   const toC = FILES.indexOf(destMatch[1]);
   const toR = 8 - Number(destMatch[2]);
-  const prefix = body.slice(0, -2).replace('x', '');
+  const prefix = body.slice(0, -2).replace(/x/g, '');
 
   let pieceType = 'p';
   let disambig = prefix;
@@ -577,6 +727,17 @@ function parseSANMove(grid, color, rawSan) {
   };
 }
 
+function stripNestedParens(str) {
+  let result = '';
+  let depth = 0;
+  for (const ch of str) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0) result += ch;
+  }
+  return result;
+}
+
 function parseAndLoadPGN(pgnText) {
   const headers = {};
   const headerRegex = /\[(\w+)\s+"([^"]*)"\]/g;
@@ -585,15 +746,22 @@ function parseAndLoadPGN(pgnText) {
     headers[hm[1]] = hm[2];
   }
 
-  const moveSection = pgnText
+  // Tüm başlıkları, saat yorumlarını ({[%clk ...]}), varyasyonları ve NAG ($1) sembollerini temizle
+  let moveSection = pgnText
     .replace(/\[[^\]]*\]/g, ' ')
     .replace(/\{[^}]*\}/g, ' ')
-    .replace(/\([^)]*\)/g, ' ');
+    .replace(/;[^\n]*/g, ' ')
+    .replace(/\$\d+/g, ' ');
+
+  moveSection = stripNestedParens(moveSection);
+
+  // "1.e4" veya "1...e5" gibi bitişik yazılmış numaraları ayır
+  moveSection = moveSection.replace(/\b\d+\.(\.\.)?/g, ' ');
 
   const tokens = moveSection
     .split(/\s+/)
     .map(t => t.trim())
-    .filter(t => t && !/^\d+\.(\.\.)?$/.test(t) && !['1-0', '0-1', '1/2-1/2', '*'].includes(t));
+    .filter(t => t && !['1-0', '0-1', '1/2-1/2', '*', '½-½'].includes(t));
 
   let curGrid = cloneGrid(START_FEN_ROWS);
   let curTurn = 'w';
@@ -612,7 +780,7 @@ function parseAndLoadPGN(pgnText) {
   for (const token of tokens) {
     const prevEval = evaluateGrid(curGrid);
     const parsed = parseSANMove(curGrid, curTurn, token);
-    if (!parsed) break;
+    if (!parsed) continue; // Tanınmayan ekstra sembol varsa tüm oyunu kesmek yerine atla
 
     const enemy = curTurn === 'w' ? 'b' : 'w';
     const nextEval = evaluateGrid(parsed.nextGrid);
@@ -649,7 +817,7 @@ function parseAndLoadPGN(pgnText) {
 
   const playersEl = document.getElementById('study-players');
   if (headers.White || headers.Black) {
-    playersEl.innerHTML = `⚪ <b>${headers.White || 'Beyaz'}</b> (${headers.WhiteElo || '?'})<br>⚫ <b>${headers.Black || 'Siyah'}</b> (${headers.BlackElo || '?'})`;
+    playersEl.innerHTML = `⚪ <b>${headers.White || 'Beyaz'}</b><br>⚫ <b>${headers.Black || 'Siyah'}</b>`;
     playersEl.classList.remove('hidden');
   } else {
     playersEl.classList.add('hidden');
@@ -717,9 +885,9 @@ function applyStudyFrame(idx) {
   renderBoard();
 }
 
-/* ---------------- ONLINE (SOCKET.IO) ---------------- */
+/* ---------------- ONLINE (SOCKET.IO DOĞRUDAN EŞLEŞME) ---------------- */
 function broadcastOnlineState() {
-  if (appMode !== 'online' || !socket || !onlineRoomCode) return;
+  if (appMode !== 'online' || !socket || !onlineMatched) return;
   socket.emit('sync-state', {
     board,
     turn,
@@ -730,13 +898,41 @@ function broadcastOnlineState() {
 }
 
 if (socket) {
-  socket.on('player-joined', ({ color }) => {
-    document.getElementById('online-status-text').textContent = `Oda: ${onlineRoomCode} • Rakip bağlandı`;
-    if (color === 'b') broadcastOnlineState();
+  socket.on('waiting-opponent', () => {
+    if (appMode !== 'online') return;
+    onlineMatched = false;
+    document.getElementById('online-status-text').textContent = 'Oyuncu bekleniyor...';
+    document.getElementById('online-role-badge').textContent = 'Bekliyor';
   });
 
-  socket.on('player-left', () => {
-    document.getElementById('online-status-text').textContent = `Oda: ${onlineRoomCode} • Rakip ayrıldı`;
+  socket.on('match-found', ({ color, opponentName }) => {
+    if (appMode !== 'online') return;
+    onlineMatched = true;
+    onlineMyColor = color;
+    flipped = color === 'b';
+    board = cloneGrid(START_FEN_ROWS);
+    turn = 'w';
+    arrows = [];
+    manualMatedSquares.clear();
+    lastMoveHighlight = null;
+
+    document.getElementById('online-status-text').textContent = 'Maç başladı!';
+    document.getElementById('online-role-badge').textContent = color === 'w' ? 'Beyaz' : 'Siyah';
+
+    const oppBox = document.getElementById('online-opponent-box');
+    oppBox.innerHTML = `Rakip: <b>${opponentName}</b>`;
+    oppBox.classList.remove('hidden');
+
+    renderBoard();
+  });
+
+  socket.on('opponent-left', () => {
+    if (appMode !== 'online') return;
+    onlineMatched = false;
+    document.getElementById('online-status-text').textContent = 'Rakip ayrıldı • Oyuncu bekleniyor...';
+    document.getElementById('online-role-badge').textContent = 'Bekliyor';
+    document.getElementById('online-opponent-box').classList.add('hidden');
+    socket.emit('find-match', { username: currentUser || 'Oyuncu' });
   });
 
   socket.on('state-updated', (payload) => {
@@ -749,42 +945,6 @@ if (socket) {
     renderBoard();
   });
 }
-
-document.getElementById('create-room-btn').addEventListener('click', () => {
-  if (!socket) return;
-  socket.emit('create-room', null, (res) => {
-    if (!res?.ok) return;
-    onlineRoomCode = res.code;
-    onlineMyColor = res.color;
-    flipped = false;
-    board = cloneGrid(START_FEN_ROWS);
-    turn = 'w';
-    manualMatedSquares.clear();
-    lastMoveHighlight = null;
-    document.getElementById('room-code-input').value = res.code;
-    document.getElementById('online-status-text').textContent = `Oda: ${res.code} • Bekleniyor`;
-    document.getElementById('online-role-badge').textContent = 'Beyaz';
-    renderBoard();
-  });
-});
-
-document.getElementById('join-room-btn').addEventListener('click', () => {
-  if (!socket) return;
-  const code = document.getElementById('room-code-input').value;
-  socket.emit('join-room', code, (res) => {
-    if (!res?.ok) {
-      document.getElementById('online-status-text').textContent = res?.error || 'Bağlanamadı';
-      return;
-    }
-    onlineRoomCode = res.code;
-    onlineMyColor = res.color;
-    flipped = res.color === 'b';
-    document.getElementById('online-status-text').textContent = `Oda: ${res.code} • Bağlı`;
-    document.getElementById('online-role-badge').textContent =
-      res.color === 'w' ? 'Beyaz' : res.color === 'b' ? 'Siyah' : 'İzleyici';
-    renderBoard();
-  });
-});
 
 document.getElementById('online-flip-btn').addEventListener('click', () => {
   flipped = !flipped;
@@ -940,7 +1100,6 @@ function canSandboxEditInCurrentMode() {
 function canMovePieceInCurrentMode(pieceCode) {
   if (!pieceCode) return false;
   if (appMode === 'study') return false;
-  // Hem Offline hem Online modda tüm taşlar serbestçe her yere hareket edebilir
   return true;
 }
 
@@ -1122,6 +1281,11 @@ function renderBoard() {
   updateEvalBar();
   renderArrows();
   if (fenInputEl) fenInputEl.value = boardToFEN();
+
+  // Online modda checkmate oluştuysa "Helal olsun." sekansını başlat
+  if (appMode === 'online' && matedSet.size > 0) {
+    triggerOnlineCheckmateEffect();
+  }
 }
 
 window.addEventListener('mousemove', (e) => {
@@ -1193,8 +1357,10 @@ window.addEventListener('mouseup', (e) => {
   }
 });
 
-/* ---------------- KLAVYE KISAYOLLARI (", F, ESC, OK TUŞLARI, CTRL+Z) ---------------- */
+/* ---------------- KLAVYE KISAYOLLARI (GİZLİ ", F, ESC, OK TUŞLARI, CTRL+Z) ---------------- */
 window.addEventListener('keydown', (e) => {
+  if (!currentUser) return;
+
   const tag = document.activeElement?.tagName;
   const isTyping = tag === 'INPUT' || tag === 'TEXTAREA';
 
@@ -1204,7 +1370,8 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (!isTyping && (e.key === '"' || e.code === 'Backquote')) {
+  // Gizli " tuşu
+  if (!isTyping && (e.key === '"' || e.key === 'é' || e.code === 'Backquote')) {
     e.preventDefault();
     if (appMode !== 'study') {
       setSpawnMenuOpen(!spawnMenuOpen);
@@ -1397,6 +1564,7 @@ document.getElementById('nav-prev').addEventListener('click', () => applyStudyFr
 document.getElementById('nav-next').addEventListener('click', () => applyStudyFrame(studyIndex + 1));
 document.getElementById('nav-last').addEventListener('click', () => applyStudyFrame(studyFrames.length - 1));
 
+initAuth();
 initPalettes();
 updateHistoryButtons();
 renderBoard();
