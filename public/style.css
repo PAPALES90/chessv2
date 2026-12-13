@@ -1,5 +1,6 @@
 :root {
-  --board-size: min(640px, 82vw);
+  --board-size: min(640px, 78vw);
+  --frame-pad: 28px;
 }
 
 * {
@@ -38,7 +39,7 @@ body {
 .eval-bar {
   position: relative;
   width: 34px;
-  height: var(--board-size);
+  height: calc(var(--board-size) + var(--frame-pad) * 2);
   flex-shrink: 0;
   background: #27272a;
   border: 2px solid #3f3f46;
@@ -68,6 +69,71 @@ body {
   pointer-events: none;
 }
 
+.board-frame {
+  position: relative;
+  width: calc(var(--board-size) + var(--frame-pad) * 2);
+  height: calc(var(--board-size) + var(--frame-pad) * 2);
+  padding: var(--frame-pad);
+  background: #0b1622;
+  border-radius: 8px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  flex-shrink: 0;
+}
+
+.coords-row {
+  position: absolute;
+  left: var(--frame-pad);
+  width: var(--board-size);
+  height: var(--frame-pad);
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  align-items: center;
+  justify-items: center;
+  color: #e4e4e7;
+  font-size: 14px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.coords-top {
+  top: 0;
+}
+
+.coords-top span {
+  transform: rotate(180deg);
+}
+
+.coords-bottom {
+  bottom: 0;
+}
+
+.coords-col {
+  position: absolute;
+  top: var(--frame-pad);
+  width: var(--frame-pad);
+  height: var(--board-size);
+  display: grid;
+  grid-template-rows: repeat(8, 1fr);
+  align-items: center;
+  justify-items: center;
+  color: #e4e4e7;
+  font-size: 14px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.coords-left {
+  left: 0;
+}
+
+.coords-right {
+  right: 0;
+}
+
+.coords-right span {
+  transform: rotate(180deg);
+}
+
 .board-wrapper {
   position: relative;
   width: var(--board-size);
@@ -81,7 +147,7 @@ body {
   grid-template-rows: repeat(8, minmax(0, 1fr));
   width: 100%;
   height: 100%;
-  border: 3px solid #eab308;
+  border: 2px solid #cbd5e1;
 }
 
 .square {
@@ -96,11 +162,11 @@ body {
 }
 
 .square.light {
-  background: #c94a4a;
+  background: #d8d8d6;
 }
 
 .square.dark {
-  background: #2f2f33;
+  background: #0b1622;
 }
 
 .square.checkmate,
@@ -114,44 +180,13 @@ body {
   outline-offset: -3px;
 }
 
-.coord {
-  position: absolute;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  pointer-events: none;
-  opacity: 0.85;
-}
-
-.square.light .coord {
-  color: #2f2f33;
-}
-
-.square.dark .coord {
-  color: #f4f4f5;
-}
-
-.square.checkmate .coord {
-  color: #fef2f2;
-}
-
-.coord-rank {
-  top: 4px;
-  left: 5px;
-}
-
-.coord-file {
-  bottom: 4px;
-  right: 5px;
-}
-
 .piece {
   width: 82%;
   height: 82%;
   object-fit: contain;
   pointer-events: none;
   -webkit-user-drag: none;
-  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.55));
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45));
 }
 
 .piece.fallen-king {
