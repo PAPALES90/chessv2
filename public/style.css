@@ -1203,3 +1203,8 @@ body.shake-screen {
   border-radius: 4px;
   color: #fff;
 }
+
+#pgn-move-list.locked {
+  pointer-events: none;
+  opacity: 0.45;
+}
