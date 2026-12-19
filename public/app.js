@@ -27,16 +27,16 @@ const LEVY_IMAGES = {
   normal: `${LEVY_DIR}Normal_Levy.png`,
   evil: `${LEVY_DIR}Evil_Levy.png`
 };
-const LEVY_SOUNDS = {
-  intro: `${LEVY_DIR}Levy_intro.mp3`,
-  blunderHamza: `${LEVY_DIR}Blunder_Hamza.mp3`,
-  blunderOzel: `${LEVY_DIR}Blunder_ozel.mp3`,
-  draw: `${LEVY_DIR}Draw.mp3`,
-  mistake1: `${LEVY_DIR}mistakes.mp3`,
-  mistake2: `${LEVY_DIR}mistake2.mp3`,
-  sacrifice: `${LEVY_DIR}sacrificing_anything.mp3`,
-  stalemate1: `${LEVY_DIR}StaleMate.mp3`,
-  stalemate2: `${LEVY_DIR}StaleMate_v2.mp3`
+const LEVY_CLIP_DATA = {
+  intro: { src: `${LEVY_DIR}Levy_intro.mp3`, text: "I'm just a chill guy who can improve your chess game." },
+  blunderHamza: { src: `${LEVY_DIR}Blunder_Hamza.mp3`, text: "If you're Hamza, get out of here and retire!" },
+  blunderOzel: { src: `${LEVY_DIR}Blunder_ozel.mp3`, text: "Bizim tayfayı toplamak hataydı ya! DÖVÜCEM SİZİ!" },
+  draw: { src: `${LEVY_DIR}Draw.mp3`, text: "It's a draw!" },
+  mistake1: { src: `${LEVY_DIR}mistakes.mp3`, text: "Oh, a little bit of hope chess! Praying they don't see it?" },
+  mistake2: { src: `${LEVY_DIR}mistake2.mp3`, text: "Not a complete disaster, but definitely not something a 2000 would play." },
+  sacrifice: { src: `${LEVY_DIR}sacrificing_anything.mp3`, text: "HE SACRIFICES... THE ROOOOOK!!" },
+  stalemate1: { src: `${LEVY_DIR}StaleMate.mp3`, text: "YOU STALEMATED!! NO! NO! NO!" },
+  stalemate2: { src: `${LEVY_DIR}StaleMate_v2.mp3`, text: "YOU'RE GETTING THE LASERS!" }
 };
 
 const ECO_OPENINGS = {
@@ -83,7 +83,6 @@ let authMode = 'login';
 
 let userSettings = { theme: 'navy', sound: true, studyArrow: true };
 
-// Uygulama Modu: 'offline' | 'study'
 let appMode = 'offline';
 let spawnMenuOpen = false;
 let board = cloneGrid(START_FEN_ROWS);
@@ -109,10 +108,13 @@ let studyFrames = [];
 let studyIndex = 0;
 let studyHeaders = {};
 let studyPlayTimer = null;
+let isStudyAnalyzing = false;
+let isAutoPlaying = false;
 let hamzaBlunderCount = 0;
 let lastPlayedFrameIndex = -1;
+let laserTimer = null;
 
-// Stockfish Web Worker (Render'da istemci tarafında çalışır)
+// Stockfish Web Worker
 let stockfishWorker = null;
 let stockfishReady = false;
 let stockfishQueueBusy = false;
@@ -140,16 +142,14 @@ const levyCoachBoxEl = document.getElementById('levy-coach-box');
 const levyAvatarEl = document.getElementById('levy-avatar');
 const levyBubbleEl = document.getElementById('levy-bubble');
 
-/* ---------------- STOCKFISH WORKER BAŞLATMA ---------------- */
+/* ---------------- STOCKFISH WORKER ---------------- */
 function initStockfish() {
   if (typeof Worker === 'undefined') return;
   try {
     const worker = new Worker('/stockfish.js');
     worker.onmessage = (e) => {
       const line = String(e.data || '');
-      if (line === 'uciok' || line === 'readyok') {
-        stockfishReady = true;
-      }
+      if (line === 'uciok' || line === 'readyok') stockfishReady = true;
     };
     worker.onerror = () => {
       stockfishWorker = null;
@@ -164,11 +164,9 @@ function initStockfish() {
   }
 }
 
-function evaluateFenWithStockfish(fen, movetimeMs = 180) {
+function evaluateFenWithStockfish(fen, movetimeMs = 120) {
   return new Promise((resolve) => {
-    if (!stockfishWorker || !stockfishReady) {
-      return resolve(null);
-    }
+    if (!stockfishWorker || !stockfishReady) return resolve(null);
 
     let lastScore = null;
     let bestMoveUci = null;
@@ -210,10 +208,8 @@ function evaluateFenWithStockfish(fen, movetimeMs = 180) {
 
 function uciToMoveObj(uci) {
   if (!uci || uci.length < 4) return null;
-  const fc = FILES.indexOf(uci[0]);
-  const fr = 8 - Number(uci[1]);
-  const tc = FILES.indexOf(uci[2]);
-  const tr = 8 - Number(uci[3]);
+  const fc = FILES.indexOf(uci[0]), fr = 8 - Number(uci[1]);
+  const tc = FILES.indexOf(uci[2]), tr = 8 - Number(uci[3]);
   if (fc < 0 || tc < 0 || fr < 0 || fr > 7 || tr < 0 || tr > 7) return null;
   return { from: { r: fr, c: fc }, to: { r: tr, c: tc } };
 }
@@ -236,16 +232,26 @@ function gridToFEN(grid, sideToMove) {
   return `${rows.join('/')} ${sideToMove} - - 0 1`;
 }
 
-/* ---------------- SES MOTORU (ÇİFT SES KİLİTLİ + WEB AUDIO YEDEK) ---------------- */
+/* ---------------- SES MOTORU (PRELOAD + ÇİFT SES KİLİTLİ) ---------------- */
 const audioCache = {};
+const preloadedLevyAudio = {};
 let activeLevyAudio = null;
+
+function preloadLevySounds() {
+  Object.entries(LEVY_CLIP_DATA).forEach(([key, clip]) => {
+    const a = new Audio();
+    a.src = clip.src;
+    a.preload = 'auto';
+    a.volume = 0.9;
+    preloadedLevyAudio[key] = a;
+  });
+}
 
 function stopLevyAudio() {
   if (activeLevyAudio) {
     try {
       activeLevyAudio.pause();
       activeLevyAudio.currentTime = 0;
-      activeLevyAudio.src = '';
     } catch (_) {}
     activeLevyAudio = null;
   }
@@ -272,15 +278,13 @@ function playSynthFallback(type) {
     const gain = ctx.createGain();
     osc.connect(gain);
     gain.connect(ctx.destination);
-
     if (type === 'laser') {
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(900, ctx.currentTime);
       osc.frequency.exponentialRampToValueAtTime(110, ctx.currentTime + 0.45);
       gain.gain.setValueAtTime(0.2, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.45);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.45);
+      osc.start(); osc.stop(ctx.currentTime + 0.45);
     } else if (type === 'brilliant') {
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(523, ctx.currentTime);
@@ -288,40 +292,46 @@ function playSynthFallback(type) {
       osc.frequency.setValueAtTime(784, ctx.currentTime + 0.2);
       gain.gain.setValueAtTime(0.18, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.4);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.4);
+      osc.start(); osc.stop(ctx.currentTime + 0.4);
     } else {
       osc.type = 'square';
       osc.frequency.setValueAtTime(220, ctx.currentTime);
       osc.frequency.setValueAtTime(160, ctx.currentTime + 0.12);
       gain.gain.setValueAtTime(0.12, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.3);
+      osc.start(); osc.stop(ctx.currentTime + 0.3);
     }
   } catch (_) {}
 }
 
-function playLevySound(src, fallbackType = 'blunder') {
+function playLevyClip(key, fallbackType = 'blunder', onFinished = null) {
   stopLevyAudio();
-  if (!userSettings.sound || !src) return;
+  const clip = LEVY_CLIP_DATA[key];
+  if (!clip || !userSettings.sound) {
+    if (onFinished) onFinished();
+    return;
+  }
   try {
-    const audio = new Audio(src);
+    const audio = preloadedLevyAudio[key] || new Audio(clip.src);
+    audio.currentTime = 0;
     audio.volume = 0.9;
     activeLevyAudio = audio;
     audio.onended = () => {
       if (activeLevyAudio === audio) activeLevyAudio = null;
+      if (onFinished) onFinished();
     };
     audio.play().catch(() => {
       if (activeLevyAudio === audio) activeLevyAudio = null;
       playSynthFallback(fallbackType);
+      setTimeout(() => { if (onFinished) onFinished(); }, 500);
     });
   } catch (_) {
     playSynthFallback(fallbackType);
+    if (onFinished) onFinished();
   }
 }
 
-/* ---------------- LEVY KOÇ & LAZER ANİMASYONU ---------------- */
+/* ---------------- LEVY KOÇ, LAZER & KAYMA ANİMASYONU ---------------- */
 function setLevyState(isEvil, text = null) {
   levyAvatarEl.src = isEvil ? LEVY_IMAGES.evil : LEVY_IMAGES.normal;
   levyCoachBoxEl.classList.toggle('cursed', isEvil);
@@ -329,38 +339,68 @@ function setLevyState(isEvil, text = null) {
 }
 
 function fireLaserAtSquare(r, c) {
-  const sqEl = boardEl.querySelector(`.square[data-r="${r}"][data-c="${c}"]`);
-  if (!sqEl) return;
-  const targetRect = sqEl.getBoundingClientRect();
-  const tx = ((targetRect.left + targetRect.width / 2) / window.innerWidth) * 100;
-  const ty = ((targetRect.top + targetRect.height / 2) / window.innerHeight) * 100;
-
-  let sx = 82, sy = 20;
-  if (levyAvatarEl && levyAvatarEl.offsetParent !== null) {
-    const aRect = levyAvatarEl.getBoundingClientRect();
-    sx = ((aRect.left + aRect.width * 0.5) / window.innerWidth) * 100;
-    sy = ((aRect.top + aRect.height * 0.4) / window.innerHeight) * 100;
+  if (laserTimer) {
+    clearTimeout(laserTimer);
+    laserTimer = null;
   }
+  requestAnimationFrame(() => {
+    const sqEl = boardEl.querySelector(`.square[data-r="${r}"][data-c="${c}"]`);
+    if (!sqEl || !levyAvatarEl || levyAvatarEl.offsetParent === null) return;
 
-  laserOverlayEl.innerHTML = `
-    <line x1="${sx - 0.8}" y1="${sy}" x2="${tx}" y2="${ty}" stroke="#ef4444" stroke-width="0.9" stroke-linecap="round"/>
-    <line x1="${sx + 0.8}" y1="${sy}" x2="${tx}" y2="${ty}" stroke="#ef4444" stroke-width="0.9" stroke-linecap="round"/>
-    <line x1="${sx - 0.8}" y1="${sy}" x2="${tx}" y2="${ty}" stroke="#ffffff" stroke-width="0.3"/>
-    <line x1="${sx + 0.8}" y1="${sy}" x2="${tx}" y2="${ty}" stroke="#ffffff" stroke-width="0.3"/>
-  `;
+    const aRect = levyAvatarEl.getBoundingClientRect();
+    if (aRect.width === 0 || aRect.height === 0) return;
 
-  crashoutDimEl.classList.add('active');
-  document.body.classList.add('shake-screen');
-  setLevyState(true);
+    const targetRect = sqEl.getBoundingClientRect();
+    const tx = ((targetRect.left + targetRect.width / 2) / window.innerWidth) * 100;
+    const ty = ((targetRect.top + targetRect.height / 2) / window.innerHeight) * 100;
+    const sx = ((aRect.left + aRect.width * 0.5) / window.innerWidth) * 100;
+    const sy = ((aRect.top + aRect.height * 0.38) / window.innerHeight) * 100;
 
-  const pieceImg = sqEl.querySelector('.piece');
-  if (pieceImg) pieceImg.classList.add('vaporized');
+    laserOverlayEl.innerHTML = `
+      <line x1="${sx - 0.8}" y1="${sy}" x2="${tx}" y2="${ty}" stroke="#ef4444" stroke-width="0.9" stroke-linecap="round"/>
+      <line x1="${sx + 0.8}" y1="${sy}" x2="${tx}" y2="${ty}" stroke="#ef4444" stroke-width="0.9" stroke-linecap="round"/>
+      <line x1="${sx - 0.8}" y1="${sy}" x2="${tx}" y2="${ty}" stroke="#ffffff" stroke-width="0.3"/>
+      <line x1="${sx + 0.8}" y1="${sy}" x2="${tx}" y2="${ty}" stroke="#ffffff" stroke-width="0.3"/>
+    `;
 
-  setTimeout(() => {
-    laserOverlayEl.innerHTML = '';
-    crashoutDimEl.classList.remove('active');
-    document.body.classList.remove('shake-screen');
-  }, 1100);
+    crashoutDimEl.classList.add('active');
+    document.body.classList.add('shake-screen');
+    setLevyState(true);
+
+    const pieceImg = sqEl.querySelector('.piece');
+    if (pieceImg) pieceImg.classList.add('vaporized');
+
+    laserTimer = setTimeout(() => {
+      laserOverlayEl.innerHTML = '';
+      crashoutDimEl.classList.remove('active');
+      document.body.classList.remove('shake-screen');
+      laserTimer = null;
+    }, 1100);
+  });
+}
+
+function animateSlideMove(from, to) {
+  if (!from || !to) return;
+  const fromEl = boardEl.querySelector(`.square[data-r="${from.r}"][data-c="${from.c}"]`);
+  const toEl = boardEl.querySelector(`.square[data-r="${to.r}"][data-c="${to.c}"]`);
+  const pieceEl = toEl?.querySelector('.piece');
+  if (!fromEl || !toEl || !pieceEl) return;
+
+  const r1 = fromEl.getBoundingClientRect();
+  const r2 = toEl.getBoundingClientRect();
+  const dx = r1.left - r2.left;
+  const dy = r1.top - r2.top;
+
+  pieceEl.style.transition = 'none';
+  pieceEl.style.transform = `translate(${dx}px, ${dy}px)`;
+  pieceEl.style.zIndex = '20';
+
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      pieceEl.style.transition = 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)';
+      pieceEl.style.transform = 'translate(0, 0)';
+    });
+  });
 }
 
 /* ---------------- AYARLAR & TEMA ---------------- */
@@ -379,20 +419,13 @@ function saveSettings() {
 
 function applySettingsToUI() {
   document.body.dataset.theme = userSettings.theme;
-  document.querySelectorAll('.theme-opt').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.theme === userSettings.theme);
-  });
+  document.querySelectorAll('.theme-opt').forEach(btn => btn.classList.toggle('active', btn.dataset.theme === userSettings.theme));
   document.getElementById('setting-sound').checked = Boolean(userSettings.sound);
   document.getElementById('setting-study-arrow').checked = Boolean(userSettings.studyArrow);
-
-  if (appMode === 'study' && studyFrames.length > 0) {
-    applyStudyFrame(studyIndex, false);
-  }
+  if (appMode === 'study' && studyFrames.length > 0) applyStudyFrame(studyIndex, false);
 }
 
-document.querySelectorAll('.theme-opt').forEach(btn => {
-  btn.addEventListener('click', () => { userSettings.theme = btn.dataset.theme; saveSettings(); });
-});
+document.querySelectorAll('.theme-opt').forEach(btn => btn.addEventListener('click', () => { userSettings.theme = btn.dataset.theme; saveSettings(); }));
 document.getElementById('setting-sound').addEventListener('change', (e) => { userSettings.sound = e.target.checked; saveSettings(); });
 document.getElementById('setting-study-arrow').addEventListener('change', (e) => { userSettings.studyArrow = e.target.checked; saveSettings(); });
 
@@ -414,8 +447,7 @@ document.getElementById('avatar-file-input').addEventListener('change', (e) => {
     const img = new Image();
     img.onload = async () => {
       const canvas = document.createElement('canvas');
-      canvas.width = 160;
-      canvas.height = 160;
+      canvas.width = 160; canvas.height = 160;
       const ctx = canvas.getContext('2d');
       const minSide = Math.min(img.width, img.height);
       ctx.drawImage(img, (img.width - minSide) / 2, (img.height - minSide) / 2, minSide, minSide, 0, 0, 160, 160);
@@ -439,27 +471,16 @@ async function updateProfileOnServer(updates) {
   const fb = document.getElementById('settings-feedback');
   try {
     const res = await fetch('/api/profile', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username: currentUser, ...updates })
     });
     const data = await res.json();
-    if (!data.ok) {
-      fb.textContent = data.error || 'Kaydedilemedi.';
-      fb.className = 'settings-feedback err';
-      return false;
-    }
+    if (!data.ok) { fb.textContent = data.error || 'Kaydedilemedi.'; fb.className = 'settings-feedback err'; return false; }
     currentAvatar = data.avatar || null;
     localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ username: currentUser, avatar: currentAvatar }));
     refreshAvatarDisplays();
-    fb.textContent = 'Ayarlar kaydedildi!';
-    fb.className = 'settings-feedback ok';
-    return true;
-  } catch {
-    fb.textContent = 'Sunucu hatası.';
-    fb.className = 'settings-feedback err';
-    return false;
-  }
+    fb.textContent = 'Ayarlar kaydedildi!'; fb.className = 'settings-feedback ok'; return true;
+  } catch { fb.textContent = 'Sunucu hatası.'; fb.className = 'settings-feedback err'; return false; }
 }
 
 function refreshAvatarDisplays() {
@@ -480,10 +501,7 @@ function initAuth() {
     const saved = localStorage.getItem(AUTH_STORAGE_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
-      if (parsed && parsed.username) {
-        applyLoggedInUser(parsed.username, parsed.avatar || null);
-        return;
-      }
+      if (parsed && parsed.username) { applyLoggedInUser(parsed.username, parsed.avatar || null); return; }
     }
   } catch (_) {}
   authOverlayEl.classList.remove('hidden');
@@ -491,8 +509,7 @@ function initAuth() {
 }
 
 function applyLoggedInUser(username, avatar = null) {
-  currentUser = username;
-  currentAvatar = avatar;
+  currentUser = username; currentAvatar = avatar;
   localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ username, avatar }));
   loggedUserLabelEl.textContent = username;
   refreshAvatarDisplays();
@@ -515,30 +532,17 @@ document.getElementById('tab-register').addEventListener('click', () => setAuthT
 async function submitAuth() {
   const username = document.getElementById('auth-username').value.trim();
   const password = document.getElementById('auth-password').value.trim();
-  if (!username || !password) {
-    authErrorEl.textContent = 'İsim ve şifre girmelisin.';
-    authErrorEl.classList.remove('hidden');
-    return;
-  }
+  if (!username || !password) { authErrorEl.textContent = 'İsim ve şifre girmelisin.'; authErrorEl.classList.remove('hidden'); return; }
   try {
     const res = await fetch('/api/auth', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password, mode: authMode })
     });
     const data = await res.json();
-    if (!data.ok) {
-      authErrorEl.textContent = data.error || 'İşlem başarısız.';
-      authErrorEl.classList.remove('hidden');
-      return;
-    }
-    authErrorEl.classList.add('hidden');
-    document.getElementById('auth-password').value = '';
+    if (!data.ok) { authErrorEl.textContent = data.error || 'İşlem başarısız.'; authErrorEl.classList.remove('hidden'); return; }
+    authErrorEl.classList.add('hidden'); document.getElementById('auth-password').value = '';
     applyLoggedInUser(data.username, data.avatar || null);
-  } catch {
-    authErrorEl.textContent = 'Sunucuya bağlanılamadı.';
-    authErrorEl.classList.remove('hidden');
-  }
+  } catch { authErrorEl.textContent = 'Sunucuya bağlanılamadı.'; authErrorEl.classList.remove('hidden'); }
 }
 
 document.getElementById('auth-submit-btn').addEventListener('click', submitAuth);
@@ -550,11 +554,9 @@ document.getElementById('logout-no-btn').addEventListener('click', () => logoutC
 document.getElementById('logout-yes-btn').addEventListener('click', () => {
   logoutConfirmOverlayEl.classList.add('hidden');
   localStorage.removeItem(AUTH_STORAGE_KEY);
-  currentUser = null;
-  currentAvatar = null;
+  currentUser = null; currentAvatar = null;
   switchAppMode('offline');
-  userTopBarEl.classList.add('hidden');
-  authOverlayEl.classList.remove('hidden');
+  userTopBarEl.classList.add('hidden'); authOverlayEl.classList.remove('hidden');
 });
 
 /* ---------------- YARDIMCI FONKSİYONLAR ---------------- */
@@ -593,10 +595,30 @@ function setSpawnMenuOpen(open) {
   if (!spawnMenuOpen) setToolMode('move');
 }
 
+function setStudyControlsLocked(locked) {
+  isStudyAnalyzing = locked;
+  ['nav-first', 'nav-prev', 'nav-next', 'nav-last', 'nav-play'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.disabled = locked;
+  });
+  document.getElementById('pgn-move-list')?.classList.toggle('locked', locked);
+}
+
 function stopStudyAutoPlay() {
-  if (studyPlayTimer) { clearInterval(studyPlayTimer); studyPlayTimer = null; }
+  isAutoPlaying = false;
+  if (studyPlayTimer) { clearTimeout(studyPlayTimer); studyPlayTimer = null; }
   const playBtn = document.getElementById('nav-play');
   if (playBtn) playBtn.textContent = '▶';
+}
+
+function scheduleNextStudyMove(delayMs) {
+  if (!isAutoPlaying) return;
+  if (studyPlayTimer) clearTimeout(studyPlayTimer);
+  studyPlayTimer = setTimeout(() => {
+    if (!isAutoPlaying) return;
+    if (studyIndex >= studyFrames.length - 1) { stopStudyAutoPlay(); return; }
+    applyStudyFrame(studyIndex + 1, true);
+  }, delayMs);
 }
 
 function toggleModeMenu(forceState) {
@@ -612,9 +634,7 @@ function switchAppMode(newAppMode) {
   stopLevyAudio();
   lastPlayedFrameIndex = -1;
 
-  document.querySelectorAll('.mode-card').forEach(card => {
-    card.classList.toggle('active', card.dataset.selectMode === appMode);
-  });
+  document.querySelectorAll('.mode-card').forEach(card => card.classList.toggle('active', card.dataset.selectMode === appMode));
   document.getElementById('panel-offline').classList.toggle('hidden', appMode !== 'offline');
   document.getElementById('panel-study').classList.toggle('hidden', appMode !== 'study');
 
@@ -624,8 +644,8 @@ function switchAppMode(newAppMode) {
   selectedSquare = null; dragSource = null; isDraggingPiece = false; hideFloatingPiece();
 
   if (appMode === 'study') {
-    setLevyState(false, "I'm just a chill guy who can improve your chess game.");
-    playLevySound(LEVY_SOUNDS.intro, 'brilliant');
+    setLevyState(false, LEVY_CLIP_DATA.intro.text);
+    playLevyClip('intro', 'brilliant');
     if (studyFrames.length > 0) applyStudyFrame(studyIndex, false);
     else { lastMoveHighlight = null; arrows = []; renderBoard(); }
   } else {
@@ -652,14 +672,11 @@ function renderOuterCoords() {
 function updateCapturedPieces() {
   const counts = { w: { p:0,n:0,b:0,r:0,q:0 }, b: { p:0,n:0,b:0,r:0,q:0 } };
   let wMat = 0, bMat = 0;
-  for (let r = 0; r < 8; r++) {
-    for (let c = 0; c < 8; c++) {
-      const code = board[r][c];
-      if (!code || code[1] === 'k') continue;
-      counts[code[0]][code[1]]++;
-      if (code[0] === 'w') wMat += PIECE_VALUES[code[1]];
-      else bMat += PIECE_VALUES[code[1]];
-    }
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const code = board[r][c];
+    if (!code || code[1] === 'k') continue;
+    counts[code[0]][code[1]]++;
+    if (code[0] === 'w') wMat += PIECE_VALUES[code[1]]; else bMat += PIECE_VALUES[code[1]];
   }
   const buildStrip = (missingColor) => {
     let html = '';
@@ -670,8 +687,7 @@ function updateCapturedPieces() {
     return html;
   };
   const diff = Math.round(wMat - bMat);
-  const topColor = flipped ? 'w' : 'b';
-  const bottomColor = flipped ? 'b' : 'w';
+  const topColor = flipped ? 'w' : 'b', bottomColor = flipped ? 'b' : 'w';
   let topHtml = buildStrip(bottomColor), bottomHtml = buildStrip(topColor);
   if (topColor === 'w' && diff > 0) topHtml += `<span class="material-adv">+${diff}</span>`;
   if (topColor === 'b' && diff < 0) topHtml += `<span class="material-adv">+${Math.abs(diff)}</span>`;
@@ -684,7 +700,6 @@ function updateCapturedPieces() {
 function snapshotState() {
   return { board: cloneGrid(board), turn, castlingRights: { ...castlingRights }, manualMatedSquares: [...manualMatedSquares], offlineMoveHistory: [...offlineMoveHistory] };
 }
-
 function restoreState(snap) {
   board = cloneGrid(snap.board); turn = snap.turn;
   castlingRights = snap.castlingRights ? { ...snap.castlingRights } : { wK: false, wQ: false, bK: false, bQ: false };
@@ -692,35 +707,30 @@ function restoreState(snap) {
   offlineMoveHistory = snap.offlineMoveHistory ? [...snap.offlineMoveHistory] : [];
   selectedSquare = null; updateHistoryButtons(); renderBoard();
 }
-
 function pushUndoState() { undoStack.push(snapshotState()); if (undoStack.length > 80) undoStack.shift(); redoStack = []; updateHistoryButtons(); }
 function undo() { if (appMode !== 'offline' || undoStack.length === 0) return; redoStack.push(snapshotState()); restoreState(undoStack.pop()); }
 function redo() { if (appMode !== 'offline' || redoStack.length === 0) return; undoStack.push(snapshotState()); restoreState(redoStack.pop()); }
 function updateHistoryButtons() { undoBtn.disabled = undoStack.length === 0; redoBtn.disabled = redoStack.length === 0; }
 
-/* ---------------- SATRANÇ KURALLARI, ŞAH, MAT & PAT ---------------- */
+/* ---------------- SATRANÇ KURALLARI ---------------- */
 function findKing(grid, color) {
   for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) if (grid[r][c] === `${color}k`) return { r, c };
   return null;
 }
-
 function isSquareAttacked(grid, targetR, targetC, byColor) {
   const pawnDir = byColor === 'w' ? -1 : 1, pawnFromR = targetR - pawnDir;
   if (pawnFromR >= 0 && pawnFromR < 8) {
     if (targetC - 1 >= 0 && grid[pawnFromR][targetC - 1] === `${byColor}p`) return true;
     if (targetC + 1 < 8 && grid[pawnFromR][targetC + 1] === `${byColor}p`) return true;
   }
-  const knightOffsets = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
-  for (const [dr, dc] of knightOffsets) {
+  for (const [dr, dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) {
     const nr = targetR + dr, nc = targetC + dc;
     if (nr >= 0 && nr < 8 && nc >= 0 && nc < 8 && grid[nr][nc] === `${byColor}n`) return true;
   }
-  for (let dr = -1; dr <= 1; dr++) {
-    for (let dc = -1; dc <= 1; dc++) {
-      if (dr === 0 && dc === 0) continue;
-      const nr = targetR + dr, nc = targetC + dc;
-      if (nr >= 0 && nr < 8 && nc >= 0 && nc < 8 && grid[nr][nc] === `${byColor}k`) return true;
-    }
+  for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+    if (dr === 0 && dc === 0) continue;
+    const nr = targetR + dr, nc = targetC + dc;
+    if (nr >= 0 && nr < 8 && nc >= 0 && nc < 8 && grid[nr][nc] === `${byColor}k`) return true;
   }
   for (const [dr, dc] of [[-1,-1],[-1,1],[1,-1],[1,1]]) {
     let nr = targetR + dr, nc = targetC + dc;
@@ -740,21 +750,12 @@ function isSquareAttacked(grid, targetR, targetC, byColor) {
   }
   return false;
 }
-
-function isColorInCheck(grid, color) {
-  const kingPos = findKing(grid, color);
-  return kingPos ? isSquareAttacked(grid, kingPos.r, kingPos.c, color === 'w' ? 'b' : 'w') : false;
-}
+function isColorInCheck(grid, color) { const kp = findKing(grid, color); return kp ? isSquareAttacked(grid, kp.r, kp.c, color === 'w' ? 'b' : 'w') : false; }
 
 function getPseudoLegalMovesForSquare(grid, r, c) {
-  const piece = grid[r][c];
-  if (!piece) return [];
+  const piece = grid[r][c]; if (!piece) return [];
   const color = piece[0], type = piece[1], moves = [];
-  const canLand = (tr, tc) => {
-    if (tr < 0 || tr >= 8 || tc < 0 || tc >= 8) return false;
-    const dest = grid[tr][tc];
-    return !isKing(dest) && (!dest || dest[0] !== color);
-  };
+  const canLand = (tr, tc) => { if (tr < 0 || tr >= 8 || tc < 0 || tc >= 8) return false; const dest = grid[tr][tc]; return !isKing(dest) && (!dest || dest[0] !== color); };
   if (type === 'p') {
     const dir = color === 'w' ? -1 : 1, startRow = color === 'w' ? 6 : 1;
     if (r + dir >= 0 && r + dir < 8 && !grid[r + dir][c]) {
@@ -763,16 +764,11 @@ function getPseudoLegalMovesForSquare(grid, r, c) {
     }
     for (const dc of [-1, 1]) {
       const tr = r + dir, tc = c + dc;
-      if (tr >= 0 && tr < 8 && tc >= 0 && tc < 8) {
-        const dest = grid[tr][tc];
-        if (dest && dest[0] !== color && !isKing(dest)) moves.push({ r: tr, c: tc });
-      }
+      if (tr >= 0 && tr < 8 && tc >= 0 && tc < 8) { const dest = grid[tr][tc]; if (dest && dest[0] !== color && !isKing(dest)) moves.push({ r: tr, c: tc }); }
     }
-  } else if (type === 'n') {
-    [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]].forEach(([dr, dc]) => { if (canLand(r + dr, c + dc)) moves.push({ r: r + dr, c: c + dc }); });
-  } else if (type === 'k') {
-    for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if ((dr !== 0 || dc !== 0) && canLand(r + dr, c + dc)) moves.push({ r: r + dr, c: c + dc });
-  } else {
+  } else if (type === 'n') { [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]].forEach(([dr, dc]) => { if (canLand(r + dr, c + dc)) moves.push({ r: r + dr, c: c + dc }); }); }
+  else if (type === 'k') { for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if ((dr !== 0 || dc !== 0) && canLand(r + dr, c + dc)) moves.push({ r: r + dr, c: c + dc }); }
+  else {
     const dirs = [];
     if (type === 'b' || type === 'q') dirs.push([-1,-1],[-1,1],[1,-1],[1,1]);
     if (type === 'r' || type === 'q') dirs.push([-1,0],[1,0],[0,-1],[0,1]);
@@ -790,8 +786,7 @@ function getPseudoLegalMovesForSquare(grid, r, c) {
 }
 
 function getLegalMovesForSquare(grid, r, c) {
-  const piece = grid[r][c];
-  if (!piece) return [];
+  const piece = grid[r][c]; if (!piece) return [];
   const color = piece[0], enemy = color === 'w' ? 'b' : 'w';
   return getPseudoLegalMovesForSquare(grid, r, c).filter(m => {
     const copy = cloneGrid(grid); copy[m.r][m.c] = piece; copy[r][c] = null;
@@ -799,7 +794,6 @@ function getLegalMovesForSquare(grid, r, c) {
     return kp && !isSquareAttacked(copy, kp.r, kp.c, enemy);
   });
 }
-
 function getAllLegalMoves(grid, color) {
   const all = [];
   for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
@@ -807,10 +801,8 @@ function getAllLegalMoves(grid, color) {
   }
   return all;
 }
-
 function isColorInCheckmate(grid, color) { return isColorInCheck(grid, color) && getAllLegalMoves(grid, color).length === 0; }
 function isColorInStalemate(grid, color) { return !isColorInCheck(grid, color) && getAllLegalMoves(grid, color).length === 0; }
-
 function hasMateInOne(grid, color) {
   const enemy = color === 'w' ? 'b' : 'w';
   for (const m of getAllLegalMoves(grid, color)) {
@@ -819,7 +811,6 @@ function hasMateInOne(grid, color) {
   }
   return false;
 }
-
 function getMatedSquareSet() {
   const mated = new Set();
   if (appMode === 'offline') {
@@ -828,24 +819,19 @@ function getMatedSquareSet() {
       if (isKing(board[r]?.[c])) mated.add(key); else manualMatedSquares.delete(key);
     }
   }
-  for (const color of ['w', 'b']) {
-    if (isColorInCheckmate(board, color)) { const pos = findKing(board, color); if (pos) mated.add(sqKey(pos.r, pos.c)); }
-  }
+  for (const color of ['w', 'b']) if (isColorInCheckmate(board, color)) { const pos = findKing(board, color); if (pos) mated.add(sqKey(pos.r, pos.c)); }
   return mated;
 }
 
 /* ---------------- EVAL & PGN ANALİZ ---------------- */
 function staticMaterialEval(grid) {
   let score = 0;
-  for (let r = 0; r < 8; r++) {
-    for (let c = 0; c < 8; c++) {
-      const code = grid[r][c];
-      if (!code) continue;
-      let val = PIECE_VALUES[code[1]] || 0;
-      const centerDist = Math.abs(3.5 - r) + Math.abs(3.5 - c);
-      val += Math.max(0, (4 - centerDist) * 0.06);
-      score += code[0] === 'w' ? val : -val;
-    }
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const code = grid[r][c]; if (!code) continue;
+    let val = PIECE_VALUES[code[1]] || 0;
+    const centerDist = Math.abs(3.5 - r) + Math.abs(3.5 - c);
+    val += Math.max(0, (4 - centerDist) * 0.06);
+    score += code[0] === 'w' ? val : -val;
   }
   return score;
 }
@@ -891,10 +877,7 @@ function parseSANMove(grid, color, rawSan) {
   let pieceType = 'p', disambig = prefix;
   if (prefix && 'KQRBN'.includes(prefix[0])) { pieceType = prefix[0].toLowerCase(); disambig = prefix.slice(1); }
   let fromFile = null, fromRank = null;
-  for (const ch of disambig) {
-    if (ch >= 'a' && ch <= 'h') fromFile = FILES.indexOf(ch);
-    if (ch >= '1' && ch <= '8') fromRank = 8 - Number(ch);
-  }
+  for (const ch of disambig) { if (ch >= 'a' && ch <= 'h') fromFile = FILES.indexOf(ch); if (ch >= '1' && ch <= '8') fromRank = 8 - Number(ch); }
   const candidates = [];
   for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
     if (grid[r][c] !== `${color}${pieceType}`) continue;
@@ -983,17 +966,22 @@ async function parseAndLoadPGN(pgnText) {
   studyIndex = 0;
   hamzaBlunderCount = 0;
   lastPlayedFrameIndex = -1;
+  stopStudyAutoPlay();
 
-  updateStudyHeaderAndSummary();
-  renderStudyMoveList();
-  applyStudyFrame(0, false);
+  const commentEl = document.getElementById('move-comment-box');
 
-  // Eğer Stockfish yüklüyse arka planda gerçek analizle güncelle
   if (stockfishWorker && stockfishReady && !stockfishQueueBusy) {
     stockfishQueueBusy = true;
-    const commentEl = document.getElementById('move-comment-box');
-    commentEl.textContent = 'Stockfish analiz ediyor...';
+    setStudyControlsLocked(true);
+    updateStudyHeaderAndSummary();
+    renderStudyMoveList();
+    applyStudyFrame(0, false);
+
+    const total = studyFrames.length - 1;
     for (let i = 1; i < studyFrames.length; i++) {
+      const pct = Math.round((i / total) * 100);
+      commentEl.textContent = `Stockfish analiz ediyor... %${pct} (${i}/${total})`;
+
       const prevF = studyFrames[i - 1];
       const f = studyFrames[i];
       const resPrev = await evaluateFenWithStockfish(gridToFEN(prevF.board, prevF.turn), 120);
@@ -1008,9 +996,15 @@ async function parseAndLoadPGN(pgnText) {
       );
     }
     stockfishQueueBusy = false;
+    setStudyControlsLocked(false);
     updateStudyHeaderAndSummary();
     renderStudyMoveList();
-    applyStudyFrame(studyIndex, false);
+    applyStudyFrame(0, false);
+  } else {
+    setStudyControlsLocked(false);
+    updateStudyHeaderAndSummary();
+    renderStudyMoveList();
+    applyStudyFrame(0, false);
   }
 
   return true;
@@ -1021,8 +1015,7 @@ function updateStudyHeaderAndSummary() {
   const acc = { w: [], b: [] };
 
   for (let i = 1; i < studyFrames.length; i++) {
-    const f = studyFrames[i];
-    const prev = studyFrames[i - 1];
+    const f = studyFrames[i], prev = studyFrames[i - 1];
     if (f.badge && counts[f.badge.tag] !== undefined) counts[f.badge.tag]++;
     const delta = f.color === 'w' ? f.evalScore - prev.evalScore : prev.evalScore - f.evalScore;
     acc[f.color].push(Math.max(0, Math.min(100, 100 + Math.min(0, delta) * 18)));
@@ -1061,7 +1054,7 @@ function renderStudyMoveList() {
         const f = studyFrames[idx];
         cell.className = 'pgn-ply'; cell.dataset.idx = idx;
         cell.innerHTML = `<span>${f.san}</span>${f.badge ? `<span class="ply-tag ${f.badge.cls}">${f.badge.tag}</span>` : ''}`;
-        cell.addEventListener('click', () => applyStudyFrame(idx, true));
+        cell.addEventListener('click', () => { if (!isStudyAnalyzing) applyStudyFrame(idx, true); });
       }
       listEl.appendChild(cell);
     });
@@ -1069,12 +1062,18 @@ function renderStudyMoveList() {
 }
 
 function triggerLevyForFrame(frame, frameIdx) {
-  if (!frame || frameIdx === lastPlayedFrameIndex) return;
+  if (!frame || frameIdx === lastPlayedFrameIndex) {
+    scheduleNextStudyMove(650);
+    return;
+  }
   lastPlayedFrameIndex = frameIdx;
+
+  const afterSpeech = () => scheduleNextStudyMove(1000);
 
   if (!frame.badge) {
     stopLevyAudio();
-    setLevyState(false, "Normal pozisyon. Oyuna odaklan.");
+    setLevyState(false, '');
+    scheduleNextStudyMove(650);
     return;
   }
 
@@ -1085,51 +1084,60 @@ function triggerLevyForFrame(frame, frameIdx) {
   const isPapales = pLower.includes('papales90');
 
   if (tag === '???' || frame.isStalemate) {
-    const soundPick = studyHeaders.Result === '1/2-1/2' ? LEVY_SOUNDS.draw : (Math.random() < 0.5 ? LEVY_SOUNDS.stalemate1 : LEVY_SOUNDS.stalemate2);
-    setLevyState(true, "YOU STALEMATED!! NO! NO! NO! YOU'RE GETTING THE LASERS!");
-    playLevySound(soundPick, 'laser');
-    setTimeout(() => fireLaserAtSquare(frame.to.r, frame.to.c), 80);
+    const clipKey = studyHeaders.Result === '1/2-1/2' ? 'draw' : (Math.random() < 0.5 ? 'stalemate1' : 'stalemate2');
+    setLevyState(true, LEVY_CLIP_DATA[clipKey].text);
+    fireLaserAtSquare(frame.to.r, frame.to.c);
+    playLevyClip(clipKey, 'laser', afterSpeech);
   } else if (tag === '??') {
     if (frame.missedMateOne) {
-      setLevyState(true, "REALLY?! YOU HAD MATE IN ONE! GET OUT OF HERE!");
-      playLevySound(Math.random() < 0.5 ? LEVY_SOUNDS.stalemate1 : LEVY_SOUNDS.stalemate2, 'laser');
-      setTimeout(() => fireLaserAtSquare(frame.to.r, frame.to.c), 80);
+      const clipKey = Math.random() < 0.5 ? 'stalemate1' : 'stalemate2';
+      setLevyState(true, "REALLY?! YOU HAD MATE IN ONE!");
+      fireLaserAtSquare(frame.to.r, frame.to.c);
+      playLevyClip(clipKey, 'laser', afterSpeech);
     } else if (isHamza) {
       hamzaBlunderCount++;
       if (hamzaBlunderCount === 1) {
-        setLevyState(true, "If you're Hamza, get out of here and retire!");
-        playLevySound(LEVY_SOUNDS.blunderHamza, 'blunder');
+        setLevyState(true, LEVY_CLIP_DATA.blunderHamza.text);
+        playLevyClip('blunderHamza', 'blunder', afterSpeech);
+      } else if (Math.random() < 0.10) {
+        setLevyState(true, LEVY_CLIP_DATA.blunderOzel.text);
+        playLevyClip('blunderOzel', 'blunder', afterSpeech);
       } else {
-        setLevyState(true, "Bizim tayfayı toplamak hataydı ya! DÖVÜCEM SİZİ!");
-        playLevySound(LEVY_SOUNDS.blunderOzel, 'blunder');
+        setLevyState(true, "Yine mi Hamza?!");
+        playLevyClip('blunderHamza', 'blunder', afterSpeech);
       }
-      setTimeout(() => fireLaserAtSquare(frame.to.r, frame.to.c), 80);
+      fireLaserAtSquare(frame.to.r, frame.to.c);
     } else if (isPapales) {
-      setLevyState(true, "Bizim tayfayı toplamak hataydı ya! DÖVÜCEM SİZİ!");
-      playLevySound(LEVY_SOUNDS.blunderOzel, 'blunder');
-      setTimeout(() => fireLaserAtSquare(frame.to.r, frame.to.c), 80);
+      if (Math.random() < 0.10) {
+        setLevyState(true, LEVY_CLIP_DATA.blunderOzel.text);
+        playLevyClip('blunderOzel', 'blunder', afterSpeech);
+      } else {
+        const clipKey = Math.random() < 0.5 ? 'mistake1' : 'mistake2';
+        setLevyState(true, LEVY_CLIP_DATA[clipKey].text);
+        playLevyClip(clipKey, 'blunder', afterSpeech);
+      }
+      fireLaserAtSquare(frame.to.r, frame.to.c);
     } else {
-      // Yabancı rakibin blunder'ında "bizim tayfa" ÇALMAZ
-      stopLevyAudio();
-      setLevyState(false, `${playerName || 'Rakip'} büyük hata yaptı! Fırsatı değerlendir.`);
+      const clipKey = Math.random() < 0.5 ? 'mistake1' : 'mistake2';
+      setLevyState(true, LEVY_CLIP_DATA[clipKey].text);
+      fireLaserAtSquare(frame.to.r, frame.to.c);
+      playLevyClip(clipKey, 'blunder', afterSpeech);
     }
   } else if (tag === '!!') {
-    setLevyState(false, "HE SACRIFICES... THE ROOOOOK!!");
-    playLevySound(LEVY_SOUNDS.sacrifice, 'brilliant');
+    setLevyState(false, LEVY_CLIP_DATA.sacrifice.text);
+    playLevyClip('sacrifice', 'brilliant', afterSpeech);
   } else if (tag === '?!' || tag === '?') {
-    if (isHamza || isPapales) {
-      setLevyState(false, "Oh, a little bit of hope chess! Praying they don't see it?");
-      playLevySound(Math.random() < 0.5 ? LEVY_SOUNDS.mistake1 : LEVY_SOUNDS.mistake2, 'blunder');
-    } else {
-      stopLevyAudio();
-      setLevyState(false, frame.badge.reason || "Şüpheli hamle.");
-    }
+    const clipKey = Math.random() < 0.5 ? 'mistake1' : 'mistake2';
+    setLevyState(false, LEVY_CLIP_DATA[clipKey].text);
+    playLevyClip(clipKey, 'blunder', afterSpeech);
   } else if (tag === '#') {
     setLevyState(false, "CHECKMATE! GAME OVER!");
     playChessSound('checkmate');
+    scheduleNextStudyMove(1200);
   } else {
     stopLevyAudio();
-    setLevyState(false, frame.badge.reason || "Sağlam hamle!");
+    setLevyState(false, frame.badge.reason || '');
+    scheduleNextStudyMove(650);
   }
 }
 
@@ -1163,6 +1171,7 @@ function applyStudyFrame(idx, triggerEffects = true) {
   });
 
   renderBoard(frame.evalScore);
+  if (triggerEffects && frame.from && frame.to) animateSlideMove(frame.from, frame.to);
   if (triggerEffects && studyIndex > 0) triggerLevyForFrame(frame, studyIndex);
 }
 
@@ -1186,10 +1195,8 @@ function boardToFEN() {
 }
 
 function loadFEN(fenText) {
-  const cleaned = fenText.trim();
-  if (!cleaned) return false;
-  const parts = cleaned.split(/\s+/), rows = parts[0].split('/');
-  if (rows.length !== 8) return false;
+  const cleaned = fenText.trim(); if (!cleaned) return false;
+  const parts = cleaned.split(/\s+/), rows = parts[0].split('/'); if (rows.length !== 8) return false;
   const validTypes = new Set(['p','n','b','r','q','k']), nextBoard = [];
   for (let r = 0; r < 8; r++) {
     const row = [];
@@ -1197,8 +1204,7 @@ function loadFEN(fenText) {
       if (ch >= '1' && ch <= '8') for (let i = 0; i < Number(ch); i++) row.push(null);
       else { const lower = ch.toLowerCase(); if (!validTypes.has(lower)) return false; row.push(`${ch === ch.toUpperCase() ? 'w' : 'b'}${lower}`); }
     }
-    if (row.length !== 8) return false;
-    nextBoard.push(row);
+    if (row.length !== 8) return false; nextBoard.push(row);
   }
   pushUndoState(); board = nextBoard; turn = parts[1] === 'b' ? 'b' : 'w';
   if (parts[2] && parts[2] !== '-') castlingRights = { wK: parts[2].includes('K'), wQ: parts[2].includes('Q'), bK: parts[2].includes('k'), bQ: parts[2].includes('q') };
@@ -1281,8 +1287,9 @@ function finalizeMoveEffects(from, to, movingPiece, wasCapture, isCastle, sanStr
   if (isStale) {
     lastMoveHighlight = { from: { ...from }, to: { ...to }, badge: { tag: '???', cls: 'badge-stalemate' } };
     renderBoard();
-    playLevySound(Math.random() < 0.5 ? LEVY_SOUNDS.stalemate1 : LEVY_SOUNDS.stalemate2, 'laser');
-    setTimeout(() => fireLaserAtSquare(to.r, to.c), 80);
+    const clipKey = Math.random() < 0.5 ? 'stalemate1' : 'stalemate2';
+    fireLaserAtSquare(to.r, to.c);
+    playLevyClip(clipKey, 'laser');
   } else {
     lastMoveHighlight = { from: { ...from }, to: { ...to } };
     renderBoard();
@@ -1291,8 +1298,7 @@ function finalizeMoveEffects(from, to, movingPiece, wasCapture, isCastle, sanStr
 
 function executeMove(from, to) {
   if (appMode !== 'offline' || (from.r === to.r && from.c === to.c)) return;
-  const movingPiece = board[from.r][from.c];
-  if (!movingPiece) return;
+  const movingPiece = board[from.r][from.c]; if (!movingPiece) return;
   const castleInfo = tryExecuteCastling(from, to, movingPiece);
   if (castleInfo) {
     pushUndoState();
@@ -1380,8 +1386,7 @@ function renderBoard(overrideEvalScore = null) {
 
 window.addEventListener('mousemove', (e) => {
   if (!dragSource || toolMode !== 'move' || appMode === 'study') return;
-  const pieceCode = board[dragSource.r][dragSource.c];
-  if (!pieceCode) return;
+  const pieceCode = board[dragSource.r][dragSource.c]; if (!pieceCode) return;
   if (!isDraggingPiece) { isDraggingPiece = true; renderBoard(); }
   showFloatingPiece(pieceCode, e.clientX, e.clientY, getMatedSquareSet().has(sqKey(dragSource.r, dragSource.c)) && isKing(pieceCode));
 });
@@ -1421,9 +1426,9 @@ window.addEventListener('keydown', (e) => {
   }
   if (!isTyping && (e.key === '"' || e.key === 'é' || e.code === 'Backquote')) { e.preventDefault(); if (appMode === 'offline') setSpawnMenuOpen(!spawnMenuOpen); return; }
   if (!isTyping && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); toggleModeMenu(); return; }
-  if (!isTyping && appMode === 'study') {
-    if (e.key === 'ArrowLeft') { e.preventDefault(); applyStudyFrame(studyIndex - 1, true); return; }
-    if (e.key === 'ArrowRight') { e.preventDefault(); applyStudyFrame(studyIndex + 1, true); return; }
+  if (!isTyping && appMode === 'study' && !isStudyAnalyzing) {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); stopStudyAutoPlay(); applyStudyFrame(studyIndex - 1, true); return; }
+    if (e.key === 'ArrowRight') { e.preventDefault(); stopStudyAutoPlay(); applyStudyFrame(studyIndex + 1, true); return; }
   }
   if (!isTyping && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
   else if (!isTyping && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
@@ -1520,21 +1525,21 @@ document.getElementById('pgn-load-btn').addEventListener('click', async () => {
   if (!ok) { pgnArea.style.borderColor = '#ef4444'; setTimeout(() => { pgnArea.style.borderColor = ''; }, 900); }
 });
 document.getElementById('study-flip-btn').addEventListener('click', () => { flipped = !flipped; renderBoard(); });
-document.getElementById('nav-first').addEventListener('click', () => { stopStudyAutoPlay(); applyStudyFrame(0, false); });
-document.getElementById('nav-prev').addEventListener('click', () => { stopStudyAutoPlay(); applyStudyFrame(studyIndex - 1, true); });
-document.getElementById('nav-next').addEventListener('click', () => { stopStudyAutoPlay(); applyStudyFrame(studyIndex + 1, true); });
-document.getElementById('nav-last').addEventListener('click', () => { stopStudyAutoPlay(); applyStudyFrame(studyFrames.length - 1, true); });
+document.getElementById('nav-first').addEventListener('click', () => { if (!isStudyAnalyzing) { stopStudyAutoPlay(); applyStudyFrame(0, false); } });
+document.getElementById('nav-prev').addEventListener('click', () => { if (!isStudyAnalyzing) { stopStudyAutoPlay(); applyStudyFrame(studyIndex - 1, true); } });
+document.getElementById('nav-next').addEventListener('click', () => { if (!isStudyAnalyzing) { stopStudyAutoPlay(); applyStudyFrame(studyIndex + 1, true); } });
+document.getElementById('nav-last').addEventListener('click', () => { if (!isStudyAnalyzing) { stopStudyAutoPlay(); applyStudyFrame(studyFrames.length - 1, true); } });
 document.getElementById('nav-play').addEventListener('click', () => {
-  if (studyPlayTimer) { stopStudyAutoPlay(); return; }
-  if (studyFrames.length === 0) return;
+  if (isStudyAnalyzing || studyFrames.length === 0) return;
+  if (isAutoPlaying) { stopStudyAutoPlay(); return; }
+  isAutoPlaying = true;
   document.getElementById('nav-play').textContent = '⏸';
-  studyPlayTimer = setInterval(() => {
-    if (studyIndex >= studyFrames.length - 1) { stopStudyAutoPlay(); return; }
-    applyStudyFrame(studyIndex + 1, true);
-  }, 1500);
+  if (studyIndex >= studyFrames.length - 1) applyStudyFrame(0, false);
+  scheduleNextStudyMove(300);
 });
 
 initStockfish();
+preloadLevySounds();
 loadSettings();
 initAuth();
 initPalettes();
