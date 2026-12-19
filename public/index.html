@@ -95,6 +95,14 @@
     </div>
   </div>
 
+  <!-- PİYON TERFİSİ (PROMOTION) SEÇİCİ -->
+  <div id="promo-overlay" class="modal-backdrop hidden">
+    <div class="promo-box">
+      <h3>Piyon Terfisi</h3>
+      <div id="promo-choices" class="promo-choices"></div>
+    </div>
+  </div>
+
   <!-- İSİM - ŞİFRE GİRİŞ / KAYIT EKRANI -->
   <div id="auth-overlay" class="auth-overlay">
     <div class="auth-box">
@@ -113,12 +121,7 @@
     </div>
   </div>
 
-  <!-- ONLINE CHECKMATE EKRANI -->
-  <div id="checkmate-overlay" class="checkmate-overlay" aria-hidden="true">
-    <div class="checkmate-text">Helal olsun.</div>
-  </div>
-
-  <!-- F TUŞU TAM EKRAN MOD SEÇİM MENÜSÜ -->
+  <!-- F TUŞU TAM EKRAN MOD SEÇİM MENÜSÜ (2 KART) -->
   <div id="mode-overlay" class="mode-overlay" aria-hidden="true">
     <div class="mode-modal">
       <div class="mode-modal-top">
@@ -127,27 +130,6 @@
       </div>
 
       <div class="mode-cards">
-        <button class="mode-card" data-select-mode="online" type="button">
-          <div class="mode-card-title">ONLINE</div>
-          <div class="mode-card-art">
-            <svg viewBox="0 0 220 140" fill="none">
-              <defs>
-                <radialGradient id="g-online" cx="50%" cy="50%" r="55%">
-                  <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.35"/>
-                  <stop offset="100%" stop-color="#090d16" stop-opacity="0"/>
-                </radialGradient>
-              </defs>
-              <circle cx="110" cy="70" r="62" fill="url(#g-online)"/>
-              <circle cx="110" cy="70" r="44" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="4 4"/>
-              <path d="M52 96 C78 44, 142 44, 168 96" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"/>
-              <circle cx="52" cy="96" r="6" fill="#38bdf8"/>
-              <circle cx="168" cy="96" r="6" fill="#facc15"/>
-              <path d="M98 92h24l-3-24 9-10-18-16-18 16 9 10-3 24z" fill="#e2e8f0" stroke="#0f172a" stroke-width="2"/>
-            </svg>
-          </div>
-          <div class="mode-card-sub">Tıkla ve doğrudan maça bağlan</div>
-        </button>
-
         <button class="mode-card active" data-select-mode="offline" type="button">
           <div class="mode-card-title">NORMAL (OFFLINE)</div>
           <div class="mode-card-art">
@@ -190,11 +172,15 @@
               <circle cx="118" cy="78" r="5" fill="#facc15"/>
             </svg>
           </div>
-          <div class="mode-card-sub">PGN analizi & hamle yorumları</div>
+          <div class="mode-card-sub">PGN analizi & GothamChess koç</div>
         </button>
       </div>
     </div>
   </div>
+
+  <!-- LEVY CRASHOUT / LAZER OVERLAY -->
+  <svg id="laser-overlay" class="laser-overlay" viewBox="0 0 100 100" preserveAspectRatio="none"></svg>
+  <div id="crashout-dim" class="crashout-dim"></div>
 
   <div class="app">
     <div class="board-area">
@@ -203,17 +189,25 @@
         <span id="eval-score" class="eval-score">0.0</span>
       </div>
 
-      <div class="board-frame">
-        <div id="coords-top" class="coords-row coords-top"></div>
-        <div id="coords-left" class="coords-col coords-left"></div>
+      <div class="board-column">
+        <!-- ÜST YENİLEN TAŞLAR -->
+        <div id="captured-top" class="captured-strip"></div>
 
-        <div class="board-wrapper">
-          <div id="board" class="board" oncontextmenu="return false;"></div>
-          <svg id="arrow-layer" class="arrow-layer" viewBox="0 0 800 800"></svg>
+        <div class="board-frame">
+          <div id="coords-top" class="coords-row coords-top"></div>
+          <div id="coords-left" class="coords-col coords-left"></div>
+
+          <div class="board-wrapper">
+            <div id="board" class="board" oncontextmenu="return false;"></div>
+            <svg id="arrow-layer" class="arrow-layer" viewBox="0 0 800 800"></svg>
+          </div>
+
+          <div id="coords-right" class="coords-col coords-right"></div>
+          <div id="coords-bottom" class="coords-row coords-bottom"></div>
         </div>
 
-        <div id="coords-right" class="coords-col coords-right"></div>
-        <div id="coords-bottom" class="coords-row coords-bottom"></div>
+        <!-- ALT YENİLEN TAŞLAR -->
+        <div id="captured-bottom" class="captured-strip"></div>
       </div>
 
       <aside class="sidebar">
@@ -245,36 +239,6 @@
           </div>
         </div>
 
-        <!-- ONLINE PANELİ -->
-        <div id="panel-online" class="mode-section hidden">
-          <div class="online-status-box">
-            <span id="online-status-text">Oyuncu bekleniyor...</span>
-            <span id="online-role-badge" class="role-badge">Bekliyor</span>
-          </div>
-
-          <div id="online-opponent-card" class="opponent-card hidden">
-            <img id="opponent-avatar-img" class="avatar-img lg" src="" alt="" />
-            <div class="opponent-meta">
-              <span class="opponent-label">Rakip</span>
-              <strong id="opponent-name-text">-</strong>
-            </div>
-            <div id="opponent-emote-bubble" class="emote-bubble hidden"></div>
-          </div>
-
-          <div id="emote-bar" class="emote-bar hidden">
-            <button class="emote-btn" data-emote="İyi hamle 👀" type="button">👀</button>
-            <button class="emote-btn" data-emote="Eyvah... 💀" type="button">💀</button>
-            <button class="emote-btn" data-emote="Düşünüyorum 🤔" type="button">🤔</button>
-            <button class="emote-btn" data-emote="GG 🤝" type="button">🤝</button>
-          </div>
-
-          <div class="tool-grid">
-            <button id="online-flip-btn" class="btn" type="button">Tahtayı Çevir</button>
-            <button id="online-clear-arrows" class="btn" type="button">Okları Temizle</button>
-            <button id="online-reset-btn" class="btn danger span-2" type="button">Başlangıç Dizilimi</button>
-          </div>
-        </div>
-
         <!-- OFFLINE (NORMAL) PANELİ -->
         <div id="panel-offline" class="mode-section">
           <div class="turn-row">
@@ -289,6 +253,7 @@
             <button id="clear-arrows" class="btn" type="button">Okları Temizle</button>
             <button id="undo-btn" class="btn" type="button" disabled>Geri Al</button>
             <button id="redo-btn" class="btn" type="button" disabled>İleri Al</button>
+            <button id="export-pgn-btn" class="btn primary span-2" type="button">PGN Kopyala (Export)</button>
           </div>
 
           <div class="fen-box">
@@ -307,18 +272,26 @@
 
         <!-- ARAŞTIRMA (PGN ANALİZ) PANELİ -->
         <div id="panel-study" class="mode-section hidden">
-          <textarea id="pgn-input" class="pgn-textarea" rows="5" spellcheck="false" placeholder="Chess.com veya Lichess PGN yapıştır (sınır yok)..."></textarea>
+          <!-- LEVY ROZMAN KOÇ KUTUSU -->
+          <div id="levy-coach-box" class="levy-coach-box">
+            <img id="levy-avatar" class="levy-avatar" src="/sounds/Levy_Rozman/Normal_Levy.png" alt="Levy Rozman" />
+            <div id="levy-bubble" class="levy-bubble">I'm just a chill guy who can improve your chess game.</div>
+          </div>
+
+          <textarea id="pgn-input" class="pgn-textarea" rows="4" spellcheck="false" placeholder="Chess.com veya Lichess PGN yapıştır (sınır yok)..."></textarea>
           <div class="fen-actions">
             <button id="pgn-load-btn" class="btn primary" type="button">PGN Yükle</button>
             <button id="study-flip-btn" class="btn" type="button">Tahtayı Çevir</button>
           </div>
 
           <div id="study-players" class="study-players hidden"></div>
+          <div id="study-summary" class="study-summary hidden"></div>
 
-          <div class="nav-controls">
+          <div class="nav-controls five-cols">
             <button id="nav-first" class="btn" type="button" title="Başa Dön">⏮</button>
             <button id="nav-prev" class="btn" type="button" title="Önceki Hamle (←)">◀</button>
-            <button id="nav-next" class="btn" type="button" title="Sonraki Hamle (→)">▶</button>
+            <button id="nav-play" class="btn" type="button" title="Otomatik Oynat">▶</button>
+            <button id="nav-next" class="btn" type="button" title="Sonraki Hamle (→)">▷</button>
             <button id="nav-last" class="btn" type="button" title="Sona Git">⏭</button>
           </div>
 
@@ -333,7 +306,6 @@
   </div>
 
   <div id="floating-piece" class="floating-piece" aria-hidden="true"></div>
-  <script src="/socket.io/socket.io.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
