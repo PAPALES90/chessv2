@@ -1208,3 +1208,8 @@ body.shake-screen {
   pointer-events: none;
   opacity: 0.45;
 }
+
+#pgn-move-list.locked {
+  pointer-events: none;
+  opacity: 0.45;
+}
