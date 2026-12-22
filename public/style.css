@@ -1209,7 +1209,11 @@ body.shake-screen {
   opacity: 0.45;
 }
 
-#pgn-move-list.locked {
+#laser-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
   pointer-events: none;
-  opacity: 0.45;
+  z-index: 9998;
 }
