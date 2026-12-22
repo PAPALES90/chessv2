@@ -43,7 +43,7 @@ const LEVY_CLIP_DATA = {
   },
   normalBlunder: {
     src: `${LEVY_DIR}normalblunder.mp3`,
-    text: "Why did you do that? Bro, it's useless, even chess.com gonna add brilliant blunder at this point."
+    text: "Come on you can do this! checkmate is coming soon."
   },
   certifiedBlunder: {
     src: `${LEVY_DIR}certifiedblunder.mp3`,
@@ -62,12 +62,12 @@ const LEVY_CLIP_DATA = {
     text: "Excuse me? Did he just do that?"
   },
   hope: {
-    src: `${LEVY_DIR}Hope.mp3`,
-    text: "Come on, you can do this! Checkmate is coming soon!"
+    src: `${LEVY_DIR}hope.mp3`,
+    text: "why did you do that? bro even chess.com gonna add brilliant blunder at this point."
   },
   hopeless: {
     src: `${LEVY_DIR}hopeless.mp3`,
-    text: "Make her resign, bro, make her resign!"
+    text: "Make a resign bro make a resign"
   },
   randomOpening: {
     src: `${LEVY_DIR}random.mp3`,
@@ -86,7 +86,7 @@ const LEVY_CLIP_DATA = {
     text: "HE SACRIFICES... THE QUEEEN!"
   },
   bobbyChesser: {
-    src: `${LEVY_DIR}bobby_chesser.mp3.mp3`,
+    src: `${LEVY_DIR}bobby_chesser.mp3`,
     text: "Bobby Chesser once said: I hate fishing. Not the Bobby Fischer. Shut up."
   },
   draw: {
@@ -95,7 +95,7 @@ const LEVY_CLIP_DATA = {
   },
   mistake1: {
     src: `${LEVY_DIR}mistakes.mp3`,
-    text: "Oh, a little bit of hope chess! Praying they don't see it?"
+    text: "Oh, a little bit of hope chess! Praying they don't see the tactics huh?"
   },
   mistake2: {
     src: `${LEVY_DIR}mistake2.mp3`,
@@ -107,7 +107,7 @@ const LEVY_CLIP_DATA = {
   },
   stalemate2: {
     src: `${LEVY_DIR}StaleMate_v2.mp3`,
-    text: "YOU'RE GETTING THE LASERS!"
+    text: "Die."
   }
 };
 
