@@ -27,14 +27,26 @@ const LEVY_IMAGES = {
   normal: `${LEVY_DIR}Normal_Levy.png`,
   evil: `${LEVY_DIR}Evil_Levy.png`
 };
+
 const LEVY_CLIP_DATA = {
   intro: { src: `${LEVY_DIR}Levy_intro.mp3`, text: "I'm just a chill guy who can improve your chess game." },
   blunderHamza: { src: `${LEVY_DIR}Blunder_Hamza.mp3`, text: "If you're Hamza, get out of here and retire!" },
   blunderOzel: { src: `${LEVY_DIR}Blunder_ozel.mp3`, text: "Bizim tayfayı toplamak hataydı ya! DÖVÜCEM SİZİ!" },
+  normalBlunder: { src: `${LEVY_DIR}normalblunder.mp3`, text: "Why did you do that? Bro, it's useless, even chess.com gonna add brilliant blunder at this point." },
+  certifiedBlunder: { src: `${LEVY_DIR}certifiedblunder.mp3`, text: "That is a certified blunder. Congratulations." },
+  bossStart: { src: `${LEVY_DIR}blunder_Videostartv1.mp3`, text: "Hello guys, this is Gotham Chess, and I'm going to kill this player's family if he does one more blunder again." },
+  bossFight: { src: `${LEVY_DIR}blunder_Videov2.mp3`, text: "WHY?! Your family was already with me! Killed them with fun!" },
+  damn: { src: `${LEVY_DIR}damn.mp3`, text: "Damn!" },
+  hope: { src: `${LEVY_DIR}Hope.mp3`, text: "Come on, you can do this! Checkmate is coming soon!" },
+  hopeless: { src: `${LEVY_DIR}hopeless.mp3`, text: "Make her resign, bro, make her resign!" },
+  randomOpening: { src: `${LEVY_DIR}random.mp3`, text: "Okay, solid opening... let's see if you mess it up." },
+  normalVoice: { src: `${LEVY_DIR}normalvoice.mp3`, text: "Alright, let's see what happens next." },
+  sacrificeRook: { src: `${LEVY_DIR}sacrificing_anything.mp3`, text: "HE SACRIFICES... THE ROOOOOK!!" },
+  sacrificeQueen: { src: `${LEVY_DIR}sacrificinaqueen.mp3`, text: "HE SACRIFICES... THE QUEEEN!" },
+  bobbyChesser: { src: `${LEVY_DIR}bobby_chesser.mp3.mp3`, text: "Bobby Chesser once said: I hate fishing. Not the Bobby Fischer. Shut up." },
   draw: { src: `${LEVY_DIR}Draw.mp3`, text: "It's a draw!" },
   mistake1: { src: `${LEVY_DIR}mistakes.mp3`, text: "Oh, a little bit of hope chess! Praying they don't see it?" },
   mistake2: { src: `${LEVY_DIR}mistake2.mp3`, text: "Not a complete disaster, but definitely not something a 2000 would play." },
-  sacrifice: { src: `${LEVY_DIR}sacrificing_anything.mp3`, text: "HE SACRIFICES... THE ROOOOOK!!" },
   stalemate1: { src: `${LEVY_DIR}StaleMate.mp3`, text: "YOU STALEMATED!! NO! NO! NO!" },
   stalemate2: { src: `${LEVY_DIR}StaleMate_v2.mp3`, text: "YOU'RE GETTING THE LASERS!" }
 };
@@ -113,6 +125,7 @@ let isAutoPlaying = false;
 let hamzaBlunderCount = 0;
 let lastPlayedFrameIndex = -1;
 let laserTimer = null;
+const lastPickedInPool = {};
 
 // Stockfish Web Worker
 let stockfishWorker = null;
@@ -141,6 +154,18 @@ const coordsRightEl = document.getElementById('coords-right');
 const levyCoachBoxEl = document.getElementById('levy-coach-box');
 const levyAvatarEl = document.getElementById('levy-avatar');
 const levyBubbleEl = document.getElementById('levy-bubble');
+
+/* ---------------- RASTGELE SEÇİM (TEKRAR YOK) ---------------- */
+function pickNoRepeat(keys) {
+  const poolId = keys.join('|');
+  if (keys.length === 1) return keys[0];
+  let pick;
+  do {
+    pick = keys[Math.floor(Math.random() * keys.length)];
+  } while (pick === lastPickedInPool[poolId]);
+  lastPickedInPool[poolId] = pick;
+  return pick;
+}
 
 /* ---------------- STOCKFISH WORKER ---------------- */
 function initStockfish() {
@@ -269,6 +294,26 @@ function playChessSound(name) {
   } catch (_) {}
 }
 
+function playLaserZapSound(freqStart = 1100, freqEnd = 140, duration = 0.28) {
+  if (!userSettings.sound) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(freqStart, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(freqEnd, ctx.currentTime + duration);
+    gain.gain.setValueAtTime(0.28, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + duration + 0.02);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + duration + 0.02);
+  } catch (_) {}
+}
+
 function playSynthFallback(type) {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -366,6 +411,7 @@ function fireLaserAtSquare(r, c) {
     crashoutDimEl.classList.add('active');
     document.body.classList.add('shake-screen');
     setLevyState(true);
+    playLaserZapSound();
 
     const pieceImg = sqEl.querySelector('.piece');
     if (pieceImg) pieceImg.classList.add('vaporized');
@@ -1069,8 +1115,29 @@ function triggerLevyForFrame(frame, frameIdx) {
   lastPlayedFrameIndex = frameIdx;
 
   const afterSpeech = () => scheduleNextStudyMove(1000);
+  const prevF = studyFrames[frameIdx - 1];
+  const evalDrop = prevF
+    ? (frame.color === 'w' ? prevF.evalScore - frame.evalScore : frame.evalScore - prevF.evalScore)
+    : 0;
+  const absEval = Math.abs(frame.evalScore || 0);
+  const isExtremeBlunder = frame.isStalemate || frame.missedMateOne || evalDrop >= 5.0;
+
+  const fireDelayedLaser = () => {
+    setTimeout(() => fireLaserAtSquare(frame.to.r, frame.to.c), 1100);
+  };
 
   if (!frame.badge) {
+    if (frameIdx === 4 && Math.random() < 0.7) {
+      setLevyState(false, LEVY_CLIP_DATA.randomOpening.text);
+      playLevyClip('randomOpening', 'brilliant', afterSpeech);
+      return;
+    }
+    if (Math.random() < 0.06) {
+      const clipKey = pickNoRepeat(['bobbyChesser', 'normalVoice']);
+      setLevyState(false, LEVY_CLIP_DATA[clipKey].text);
+      playLevyClip(clipKey, 'blunder', afterSpeech);
+      return;
+    }
     stopLevyAudio();
     setLevyState(false, '');
     scheduleNextStudyMove(650);
@@ -1084,50 +1151,61 @@ function triggerLevyForFrame(frame, frameIdx) {
   const isPapales = pLower.includes('papales90');
 
   if (tag === '???' || frame.isStalemate) {
-    const clipKey = studyHeaders.Result === '1/2-1/2' ? 'draw' : (Math.random() < 0.5 ? 'stalemate1' : 'stalemate2');
+    const clipKey = studyHeaders.Result === '1/2-1/2' ? 'draw' : pickNoRepeat(['stalemate1', 'stalemate2']);
     setLevyState(true, LEVY_CLIP_DATA[clipKey].text);
-    fireLaserAtSquare(frame.to.r, frame.to.c);
-    playLevyClip(clipKey, 'laser', afterSpeech);
+    playLevyClip(clipKey, 'laser', () => {
+      fireLaserAtSquare(frame.to.r, frame.to.c);
+      afterSpeech();
+    });
   } else if (tag === '??') {
     if (frame.missedMateOne) {
-      const clipKey = Math.random() < 0.5 ? 'stalemate1' : 'stalemate2';
-      setLevyState(true, "REALLY?! YOU HAD MATE IN ONE!");
-      fireLaserAtSquare(frame.to.r, frame.to.c);
+      const clipKey = pickNoRepeat(['stalemate1', 'stalemate2', 'bossFight']);
+      setLevyState(true, LEVY_CLIP_DATA[clipKey].text);
+      fireDelayedLaser();
       playLevyClip(clipKey, 'laser', afterSpeech);
     } else if (isHamza) {
       hamzaBlunderCount++;
       if (hamzaBlunderCount === 1) {
         setLevyState(true, LEVY_CLIP_DATA.blunderHamza.text);
+        if (isExtremeBlunder) fireDelayedLaser();
         playLevyClip('blunderHamza', 'blunder', afterSpeech);
       } else if (Math.random() < 0.10) {
         setLevyState(true, LEVY_CLIP_DATA.blunderOzel.text);
+        if (isExtremeBlunder) fireDelayedLaser();
         playLevyClip('blunderOzel', 'blunder', afterSpeech);
       } else {
-        setLevyState(true, "Yine mi Hamza?!");
-        playLevyClip('blunderHamza', 'blunder', afterSpeech);
+        const clipKey = pickNoRepeat(['normalBlunder', 'certifiedBlunder', 'bossStart', 'bossFight', 'damn']);
+        setLevyState(true, LEVY_CLIP_DATA[clipKey].text);
+        if (isExtremeBlunder) fireDelayedLaser();
+        playLevyClip(clipKey, 'blunder', afterSpeech);
       }
-      fireLaserAtSquare(frame.to.r, frame.to.c);
     } else if (isPapales) {
       if (Math.random() < 0.10) {
         setLevyState(true, LEVY_CLIP_DATA.blunderOzel.text);
+        if (isExtremeBlunder) fireDelayedLaser();
         playLevyClip('blunderOzel', 'blunder', afterSpeech);
       } else {
-        const clipKey = Math.random() < 0.5 ? 'mistake1' : 'mistake2';
+        const clipKey = pickNoRepeat(['normalBlunder', 'certifiedBlunder', 'bossStart', 'bossFight', 'damn']);
         setLevyState(true, LEVY_CLIP_DATA[clipKey].text);
+        if (isExtremeBlunder) fireDelayedLaser();
         playLevyClip(clipKey, 'blunder', afterSpeech);
       }
-      fireLaserAtSquare(frame.to.r, frame.to.c);
     } else {
-      const clipKey = Math.random() < 0.5 ? 'mistake1' : 'mistake2';
+      const clipKey = pickNoRepeat(['normalBlunder', 'certifiedBlunder', 'bossStart', 'bossFight', 'damn']);
       setLevyState(true, LEVY_CLIP_DATA[clipKey].text);
-      fireLaserAtSquare(frame.to.r, frame.to.c);
+      if (isExtremeBlunder) fireDelayedLaser();
       playLevyClip(clipKey, 'blunder', afterSpeech);
     }
   } else if (tag === '!!') {
-    setLevyState(false, LEVY_CLIP_DATA.sacrifice.text);
-    playLevyClip('sacrifice', 'brilliant', afterSpeech);
+    const clipKey = pickNoRepeat(['sacrificeRook', 'sacrificeQueen']);
+    setLevyState(false, LEVY_CLIP_DATA[clipKey].text);
+    playLevyClip(clipKey, 'brilliant', afterSpeech);
+  } else if (tag === '!') {
+    const clipKey = absEval >= 6.0 ? 'hopeless' : 'hope';
+    setLevyState(false, LEVY_CLIP_DATA[clipKey].text);
+    playLevyClip(clipKey, 'brilliant', afterSpeech);
   } else if (tag === '?!' || tag === '?') {
-    const clipKey = Math.random() < 0.5 ? 'mistake1' : 'mistake2';
+    const clipKey = pickNoRepeat(['mistake1', 'mistake2', 'damn']);
     setLevyState(false, LEVY_CLIP_DATA[clipKey].text);
     playLevyClip(clipKey, 'blunder', afterSpeech);
   } else if (tag === '#') {
@@ -1287,7 +1365,7 @@ function finalizeMoveEffects(from, to, movingPiece, wasCapture, isCastle, sanStr
   if (isStale) {
     lastMoveHighlight = { from: { ...from }, to: { ...to }, badge: { tag: '???', cls: 'badge-stalemate' } };
     renderBoard();
-    const clipKey = Math.random() < 0.5 ? 'stalemate1' : 'stalemate2';
+    const clipKey = pickNoRepeat(['stalemate1', 'stalemate2']);
     fireLaserAtSquare(to.r, to.c);
     playLevyClip(clipKey, 'laser');
   } else {
