@@ -898,7 +898,37 @@ function switchAppMode(newAppMode) {
   lastPlayedFrameIndex = -1;
 
   document.body.classList.toggle('mode-vs-levy', appMode === 'vs_levy');
- function resolveCardMode(card) {
+  syncModeCardsUI();
+  document.getElementById('panel-offline').classList.toggle('hidden', appMode === 'study');
+  document.getElementById('panel-study').classList.toggle('hidden', appMode !== 'study');
+
+  if (appMode === 'study') setSpawnMenuOpen(false);
+  document.getElementById('sidebar-title').textContent =
+    appMode === 'study' ? 'PGN Araştırma' : (appMode === 'vs_levy' ? "Levy'ye Karşı" : 'Tahta Düzeni');
+
+  selectedSquare = null; dragSource = null; isDraggingPiece = false; hideFloatingPiece();
+  document.getElementById('promo-overlay')?.classList.add('hidden');
+
+  if (appMode === 'study') {
+    setLevyState(false, LEVY_CLIP_DATA.intro.text);
+    playLevyClip('intro', 'brilliant');
+    if (studyFrames.length > 0) applyStudyFrame(studyIndex, false);
+    else { lastMoveHighlight = null; arrows = []; renderBoard(); }
+  } else if (appMode === 'vs_levy') {
+    levySide = 'b';
+    flipped = false;
+    setLevyState(false, "Let's play. Try not to blunder!");
+    playLevyClip('intro', 'brilliant');
+    renderBoard();
+    if (turn === levySide) scheduleLevyMove();
+  } else {
+    setLevyState(false, '');
+    lastMoveHighlight = null; arrows = []; renderBoard();
+  }
+  toggleModeMenu(false);
+}
+
+function resolveCardMode(card) {
   if (!card) return null;
   const raw =
     card.dataset.mode ||
@@ -1751,7 +1781,7 @@ function executeMove(from, to) {
   if (appMode === 'vs_levy' && isLevyThinking) return;
 
   const movingPiece = board[from.r][from.c]; if (!movingPiece) return;
-  if (appMode === 'vs_levy' && isKing(movingPiece)) return; // Kullanıcı kendi şahını her yere serbestçe oynatmasın (sandbox kuralın)
+  if (appMode === 'vs_levy' && isKing(movingPiece)) return;
 
   const castleInfo = tryExecuteCastling(from, to, movingPiece);
   if (castleInfo) {
@@ -1992,4 +2022,6 @@ loadSettings();
 initAuth();
 initPalettes();
 updateHistoryButtons();
+bindModeSelectors();
+syncModeCardsUI();
 renderBoard();
