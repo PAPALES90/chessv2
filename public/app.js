@@ -43,7 +43,7 @@ const LEVY_CLIP_DATA = {
   },
   normalBlunder: {
     src: `${LEVY_DIR}normalblunder.mp3`,
-    text: "Why did you do that? Bro, it's useless, even chess.com gonna add brilliant blunder at this point."
+    text: "Come on, you can do this! Checkmate is coming soon!"
   },
   certifiedBlunder: {
     src: `${LEVY_DIR}certifiedblunder.mp3`,
@@ -63,7 +63,7 @@ const LEVY_CLIP_DATA = {
   },
   hope: {
     src: `${LEVY_DIR}hope.mp3`,
-    text: "Come on, you can do this! Checkmate is coming soon!"
+    text: "Why did you do that? Bro, it's useless, even chess.com is going to add brilliant blunder at this point."
   },
   hopeless: {
     src: `${LEVY_DIR}hopeless.mp3`,
@@ -75,7 +75,7 @@ const LEVY_CLIP_DATA = {
   },
   normalVoice: {
     src: `${LEVY_DIR}normalvoice.mp3`,
-    text: "Alright, let's see what happens next."
+    text: "Bro what? That's all you can do?"
   },
   sacrificeRook: {
     src: `${LEVY_DIR}sacrificing_anything.mp3`,
@@ -91,7 +91,7 @@ const LEVY_CLIP_DATA = {
   },
   draw: {
     src: `${LEVY_DIR}Draw.mp3`,
-    text: "It's a draw!"
+    text: "NO! NO! IT'S A DRAW! YOU'RE GETTING THE LASERS! NOBODY SURVIVES THIS!"
   },
   mistake1: {
     src: `${LEVY_DIR}mistakes.mp3`,
@@ -110,6 +110,7 @@ const LEVY_CLIP_DATA = {
     text: "YOU'RE GETTING THE LASERS! NOBODY SURVIVES THAT!"
   }
 };
+
 
 const ECO_OPENINGS = {
   A00: 'Düzensiz Açılış', B00: 'Şah Piyonu Açılışı', B01: 'İskandinav Savunması',
