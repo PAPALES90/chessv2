@@ -121,7 +121,7 @@
     </div>
   </div>
 
-  <!-- F TUŞU TAM EKRAN MOD SEÇİM MENÜSÜ (2 KART) -->
+  <!-- F TUŞU TAM EKRAN MOD SEÇİM MENÜSÜ (3 KART) -->
   <div id="mode-overlay" class="mode-overlay" aria-hidden="true">
     <div class="mode-modal">
       <div class="mode-modal-top">
@@ -173,6 +173,26 @@
             </svg>
           </div>
           <div class="mode-card-sub">PGN analizi & GothamChess koç</div>
+        </button>
+
+        <button class="mode-card" data-select-mode="vs_levy" type="button">
+          <div class="mode-card-title">LEVY'YE KARŞI</div>
+          <div class="mode-card-art">
+            <svg viewBox="0 0 220 140" fill="none">
+              <defs>
+                <radialGradient id="g-levy" cx="50%" cy="50%" r="55%">
+                  <stop offset="0%" stop-color="#ef4444" stop-opacity="0.35"/>
+                  <stop offset="100%" stop-color="#090d16" stop-opacity="0"/>
+                </radialGradient>
+              </defs>
+              <circle cx="110" cy="70" r="62" fill="url(#g-levy)"/>
+              <circle cx="110" cy="70" r="36" fill="#18181b" stroke="#ef4444" stroke-width="2.5"/>
+              <line x1="94" y1="62" x2="104" y2="66" stroke="#ef4444" stroke-width="3" stroke-linecap="round"/>
+              <line x1="126" y1="62" x2="116" y2="66" stroke="#ef4444" stroke-width="3" stroke-linecap="round"/>
+              <path d="M95 84 Q110 74 125 84" stroke="#f87171" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+            </svg>
+          </div>
+          <div class="mode-card-sub">Stockfish ile GothamChess'e karşı oyna</div>
         </button>
       </div>
     </div>
@@ -239,7 +259,7 @@
           </div>
         </div>
 
-        <!-- OFFLINE (NORMAL) PANELİ -->
+        <!-- OFFLINE (NORMAL) & LEVY'YE KARŞI PANELİ -->
         <div id="panel-offline" class="mode-section">
           <div class="turn-row">
             <button id="turn-toggle" class="turn-pill" type="button">
